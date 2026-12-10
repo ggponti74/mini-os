@@ -2,6 +2,7 @@
 
 #include "display.h"
 #include "memory.h"
+#include "memory_layout.h"
 
 #define PAGE_DIRECTORY_ENTRIES 1024u
 #define PAGE_TABLE_ENTRIES 1024u
@@ -23,6 +24,23 @@ static uint32_t identity_page_tables[INITIAL_IDENTITY_TABLES]
     __attribute__((aligned(PAGE_SIZE)));
 
 static int paging_active;
+
+#define USER_DIRECTORY_INDEX (USER_APP_LOAD_BASE / PAGE_TABLE_SPAN)
+#define USER_TABLE_INDEX(address) (((uint32_t)(address) >> 12) & 0x3FFu)
+#define USER_REQUIRED_FLAGS (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)
+
+static void copy_page(uint32_t *destination, const uint32_t *source) {
+  for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; i++) {
+    destination[i] = source[i];
+  }
+}
+
+static uint32_t *address_space_table(paging_address_space_t *space) {
+  if (!space || !space->user_table_frame) {
+    return 0;
+  }
+  return (uint32_t *)space->user_table_frame;
+}
 
 static void zero_page(uint32_t *page) {
   for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; i++) {
@@ -169,6 +187,148 @@ int paging_init(uintptr_t ram_size) {
 
   paging_active = 1;
   return paging_is_enabled() ? 0 : -1;
+}
+
+int paging_address_space_create(paging_address_space_t *space) {
+  if (!paging_active || !space ||
+      !(page_directory[USER_DIRECTORY_INDEX] & PAGING_PAGE_PRESENT)) {
+    return -1;
+  }
+
+  space->directory_frame = 0;
+  space->user_table_frame = 0;
+
+  uintptr_t directory_frame = pmm_alloc_frame();
+  if (!directory_frame) {
+    return -1;
+  }
+
+  uintptr_t user_table_frame = pmm_alloc_frame();
+  if (!user_table_frame) {
+    pmm_free_frame(directory_frame);
+    return -1;
+  }
+
+  uint32_t *directory = (uint32_t *)directory_frame;
+  uint32_t *user_table = (uint32_t *)user_table_frame;
+  uint32_t *kernel_user_table = page_table_for(USER_DIRECTORY_INDEX);
+  if (!kernel_user_table) {
+    pmm_free_frame(user_table_frame);
+    pmm_free_frame(directory_frame);
+    return -1;
+  }
+
+  copy_page(directory, page_directory);
+  copy_page(user_table, kernel_user_table);
+
+  /*
+   * Give this address space a private copy of the 4-8 MiB page table.
+   * Keep the rest of the kernel's identity mappings shared and supervisor
+   * only. The application's 4-5 MiB window starts unmapped.
+   */
+  uintptr_t user_window_end = USER_APP_LOAD_BASE + USER_APP_MAX_SIZE;
+  for (uintptr_t address = USER_APP_LOAD_BASE;
+       address < user_window_end; address += PAGE_SIZE) {
+    user_table[USER_TABLE_INDEX(address)] = 0;
+  }
+
+  directory[USER_DIRECTORY_INDEX] =
+      (uint32_t)user_table_frame | PAGING_PAGE_PRESENT |
+      PAGING_PAGE_WRITABLE | PAGING_PAGE_USER;
+
+  space->directory_frame = directory_frame;
+  space->user_table_frame = user_table_frame;
+  return 0;
+}
+
+void paging_address_space_destroy(paging_address_space_t *space) {
+  if (!space) {
+    return;
+  }
+
+  /*
+   * Only the directory and its private page table are owned here. Physical
+   * frames mapped into the application window belong to the caller.
+   */
+  if (space->user_table_frame) {
+    pmm_free_frame(space->user_table_frame);
+  }
+  if (space->directory_frame) {
+    pmm_free_frame(space->directory_frame);
+  }
+  space->directory_frame = 0;
+  space->user_table_frame = 0;
+}
+
+int paging_address_space_map(paging_address_space_t *space,
+                             uintptr_t virtual_address,
+                             uintptr_t physical_address, uint32_t flags) {
+  if (!space || !space->directory_frame || !space->user_table_frame ||
+      (virtual_address & (PAGE_SIZE - 1u)) != 0 ||
+      (physical_address & (PAGE_SIZE - 1u)) != 0 ||
+      (physical_address & ~(uintptr_t)PAGE_ADDRESS_MASK) != 0 ||
+      virtual_address < USER_APP_LOAD_BASE ||
+      virtual_address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE ||
+      (flags & USER_REQUIRED_FLAGS) != USER_REQUIRED_FLAGS ||
+      (flags & ~PAGING_PAGE_FLAGS) != 0) {
+    return -1;
+  }
+
+  uint32_t *table = address_space_table(space);
+  uint32_t index = USER_TABLE_INDEX(virtual_address);
+  if (table[index] & PAGING_PAGE_PRESENT) {
+    return -1;
+  }
+
+  table[index] = (uint32_t)physical_address | flags;
+  return 0;
+}
+
+int paging_address_space_unmap(paging_address_space_t *space,
+                               uintptr_t virtual_address) {
+  if (!space || !space->directory_frame || !space->user_table_frame ||
+      (virtual_address & (PAGE_SIZE - 1u)) != 0 ||
+      virtual_address < USER_APP_LOAD_BASE ||
+      virtual_address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE) {
+    return -1;
+  }
+
+  uint32_t *table = address_space_table(space);
+  uint32_t index = USER_TABLE_INDEX(virtual_address);
+  if (!(table[index] & PAGING_PAGE_PRESENT)) {
+    return -1;
+  }
+
+  table[index] = 0;
+  return 0;
+}
+
+int paging_address_space_get_mapping(paging_address_space_t *space,
+                                     uintptr_t virtual_address,
+                                     uintptr_t *physical_address,
+                                     uint32_t *flags) {
+  if (!space || !space->directory_frame || !space->user_table_frame ||
+      virtual_address < USER_APP_LOAD_BASE ||
+      virtual_address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE) {
+    return -1;
+  }
+
+  uint32_t *table = address_space_table(space);
+  uint32_t index = USER_TABLE_INDEX(virtual_address);
+  uint32_t entry = table[index];
+  if (!(entry & PAGING_PAGE_PRESENT)) {
+    return -1;
+  }
+
+  if (physical_address) {
+    *physical_address =
+        (uintptr_t)(entry & PAGE_ADDRESS_MASK) |
+        (virtual_address & (PAGE_SIZE - 1u));
+  }
+  if (flags) {
+    *flags = entry & PAGING_PAGE_FLAGS;
+  }
+  return 0;
 }
 
 void page_fault_handler(uint32_t error_code) {
