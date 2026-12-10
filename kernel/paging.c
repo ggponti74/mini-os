@@ -25,7 +25,6 @@ static uint32_t identity_page_tables[INITIAL_IDENTITY_TABLES]
 
 static int paging_active;
 
-#define KERNEL_SHARED_DIRECTORY_ENTRIES 4u
 #define USER_DIRECTORY_INDEX (USER_APP_LOAD_BASE / PAGE_TABLE_SPAN)
 #define USER_TABLE_INDEX(address) (((uint32_t)(address) >> 12) & 0x3FFu)
 #define USER_REQUIRED_FLAGS (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)
