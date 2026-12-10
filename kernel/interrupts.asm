@@ -5,11 +5,13 @@ global isr_default_stub
 global irq0_timer_stub
 global irq1_keyboard_stub
 global syscall_stub
+global page_fault_stub
 
 extern hal_timer_irq_handler
 extern keyboard_handler
 extern syscall_dispatch
 extern exec_app_exit
+extern page_fault_handler
 
 ; Load IDT table into CPU IDTR
 idt_load:
@@ -17,7 +19,7 @@ idt_load:
     lidt [eax]
     ret
 
-; Fallback handler for unhandled interrupts
+; Fallback handler for unhandled interrupts without CPU error codes
 isr_default_stub:
     pusha
     push ds
@@ -36,7 +38,6 @@ isr_default_stub:
     popa
     iret
 
-; IRQ0 PIT timer interrupt handler stub
 irq0_timer_stub:
     pusha
     push ds
@@ -57,7 +58,6 @@ irq0_timer_stub:
     popa
     iret
 
-; IRQ1 Keyboard interrupt handler stub
 irq1_keyboard_stub:
     pusha
     push ds
@@ -77,6 +77,22 @@ irq1_keyboard_stub:
     pop ds
     popa
     iret
+
+; Page faults push an error code. The handler is fatal until process-level
+; fault recovery exists, so the stub only needs to establish kernel data
+; segments and pass the error code to C.
+page_fault_stub:
+    cli
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov eax, [esp]
+    push eax
+    call page_fault_handler
+.page_fault_halt:
+    cli
+    hlt
+    jmp .page_fault_halt
 
 syscall_stub:
     pusha
@@ -101,4 +117,3 @@ syscall_stub:
     iretd
 
 section .note.GNU-stack noalloc noexec nowrite progbits
-    
