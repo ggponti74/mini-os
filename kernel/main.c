@@ -6,6 +6,7 @@
 #include "keyboard.h"
 #include "memory.h"
 #include "memory_layout.h"
+#include "paging.h"
 #include "hal/network/network.h"
 #include "hal/timer.h"
 #include "pic.h"
@@ -69,6 +70,14 @@ void kernel_main(void) {
                     KERNEL_STACK_TOP - KERNEL_STACK_BASE);
   pmm_reserve_range(INITRD_FILE_STORAGE_BASE, INITRD_MAX_FILE_SIZE);
   pmm_reserve_range(USER_APP_LOAD_BASE, USER_APP_MAX_SIZE);
+
+  kprint_color("Initializing paging...\n", COLOR_DEFAULT);
+  if (paging_init(MINI_OS_RAM_SIZE) != 0) {
+    kprint_color("Paging initialization failed; halting.\n", COLOR_DEFAULT);
+    for (;;) {
+      __asm__ volatile("cli; hlt");
+    }
+  }
 
   kprint_color("Initializing network support...\n", COLOR_DEFAULT);
   hal_network_init();
