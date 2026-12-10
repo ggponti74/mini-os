@@ -56,7 +56,8 @@ void kernel_main(void) {
 
   kprint_color("Initializing virtual file system and RAM disk...\n",
                COLOR_DEFAULT);
-  fs_root = initrd_init();
+  fs_root = initrd_init(); // Assigns the root VFS node so shell commands like
+  // touch/cat can use it
 
   kprint_color("Initializing PMM...\n", COLOR_DEFAULT);
   pmm_init(MINI_OS_RAM_SIZE, (uintptr_t)kernel_end_symbol);
@@ -81,7 +82,6 @@ void kernel_main(void) {
   kprint_color("Initializing network support...\n", COLOR_DEFAULT);
   hal_network_init();
   int dhcp_status = hal_network_configure_dhcp();
-  (void)dhcp_status;
 
   __asm__ volatile("sti" ::: "memory");
 

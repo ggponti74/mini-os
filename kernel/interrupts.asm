@@ -19,7 +19,7 @@ idt_load:
     lidt [eax]
     ret
 
-; Fallback handler for unhandled interrupts without CPU error codes
+; Fallback handler for unhandled interrupts
 isr_default_stub:
     pusha
     push ds
@@ -38,6 +38,7 @@ isr_default_stub:
     popa
     iret
 
+; IRQ0 PIT timer interrupt handler stub
 irq0_timer_stub:
     pusha
     push ds
@@ -58,6 +59,7 @@ irq0_timer_stub:
     popa
     iret
 
+; IRQ1 Keyboard interrupt handler stub
 irq1_keyboard_stub:
     pusha
     push ds
