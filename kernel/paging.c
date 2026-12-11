@@ -313,6 +313,8 @@ int paging_address_space_create(paging_address_space_t *space) {
   space->directory_frame = 0;
   space->user_table_frame = 0;
   space->readonly_end = USER_APP_LOAD_BASE;
+  space->backing_data = 0;
+  space->backing_length = 0;
   for (uint32_t i = 0; i < PAGING_APP_PAGE_COUNT; i++) {
     space->app_frames[i] = 0;
   }
@@ -583,6 +585,17 @@ int paging_address_space_set_readonly_end(paging_address_space_t *space,
   return 0;
 }
 
+int paging_address_space_set_backing(paging_address_space_t *space,
+                                     const uint8_t *data, uint32_t length) {
+  if (!space || !space->directory_frame || active_address_space == space ||
+      !data || length == 0 || length > USER_APP_MAX_SIZE) {
+    return -1;
+  }
+  space->backing_data = data;
+  space->backing_length = length;
+  return 0;
+}
+
 int paging_address_space_allocate_page(paging_address_space_t *space,
                                        uintptr_t virtual_address,
                                        uint32_t flags,
@@ -637,7 +650,22 @@ static int address_space_resolve_app_page(paging_address_space_t *space,
   }
 
   uintptr_t physical = 0;
-  return paging_address_space_allocate_page(space, page, flags, &physical) == 0;
+  if (paging_address_space_allocate_page(space, page, flags, &physical) != 0) {
+    return 0;
+  }
+
+  /* File-backed text/data is copied only when its virtual page is touched. */
+  uintptr_t offset = page - USER_APP_LOAD_BASE;
+  if (space->backing_data && offset < space->backing_length) {
+    uintptr_t remaining = (uintptr_t)space->backing_length - offset;
+    uintptr_t bytes = remaining < PAGE_SIZE ? remaining : PAGE_SIZE;
+    uint8_t *destination = (uint8_t *)physical;
+    const uint8_t *source = space->backing_data + offset;
+    for (uintptr_t i = 0; i < bytes; i++) {
+      destination[i] = source[i];
+    }
+  }
+  return 1;
 }
 
 int paging_address_space_resolve_fault(uint32_t error_code) {
