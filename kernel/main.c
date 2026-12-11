@@ -2,6 +2,7 @@
 #include "fs/initrd.h"
 #include "fs/vfs.h"
 #include "idt.h"
+#include "gdt.h"
 
 #include "keyboard.h"
 #include "memory.h"
@@ -35,6 +36,9 @@ void kernel_main(void) {
   outb(0xE9, 'K');
 
   display_init();
+
+  kprint_color("Initializing GDT and TSS...\n", COLOR_DEFAULT);
+  gdt_init();
 
   clear_screen();
   kprint_color("Initializing screen...\n", COLOR_DEFAULT);
