@@ -97,15 +97,14 @@ page_fault_stub:
     mov eax, [esp]
     mov edx, [esp + 4]
     mov ecx, [esp + 8]
-    push dword [esp + 12]   ; user ESP from privilege-transition frame
+    push dword [esp + 16]   ; user ESP from privilege-transition frame
     push ecx                 ; CS
     push edx                 ; EIP
     push eax                 ; error code
     call exec_user_page_fault
-.page_fault_halt:
-    cli
-    hlt
-    jmp .page_fault_halt
+    add esp, 16              ; discard C arguments
+    add esp, 4               ; discard CPU-pushed page-fault error code
+    iretd
 syscall_stub:
     cld
     pusha
