@@ -135,7 +135,7 @@ static int exec_validate_image(const uint8_t *image, uint32_t file_length,
       (header->rodata_end & (PAGE_SIZE - 1u)) != 0 ||
       header->image_end < header->rodata_end ||
       header->image_end > USER_APP_MAX_SIZE ||
-      header->rodata_end > file_length) {
+      header->entry_offset >= file_length) {
     return -1;
   }
 
