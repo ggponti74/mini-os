@@ -37,7 +37,10 @@ _start:
 
 .write_protect_probe:
     /* The loader maps this text page user-readable but not user-writable. */
-    movb $0x90, _start
+    call 3f
+3:  pop %edi
+    add $(_start - 3b), %edi
+    movb $0x90, (%edi)
     mov $92, %eax              /* Reaching here means text was writable. */
     ret
 
