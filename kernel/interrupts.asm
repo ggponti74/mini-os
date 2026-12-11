@@ -42,6 +42,7 @@ isr_default_stub:
 
 ; IRQ0 PIT timer interrupt handler stub
 irq0_timer_stub:
+    cld
     pusha
     push ds
     push es
@@ -63,6 +64,7 @@ irq0_timer_stub:
 
 ; IRQ1 Keyboard interrupt handler stub
 irq1_keyboard_stub:
+    cld
     pusha
     push ds
     push es
@@ -98,6 +100,7 @@ page_fault_stub:
     hlt
     jmp .page_fault_halt
 syscall_stub:
+    cld
     pusha
     push ds
     push es
