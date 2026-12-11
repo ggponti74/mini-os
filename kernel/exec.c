@@ -84,7 +84,7 @@ static int exec_build_user_arguments(int argc, char **argv,
       0x89, 0xC3,                   /* mov ebx, eax */
       0xB8, 0x01, 0x00, 0x00, 0x00, /* mov eax, SYS_EXIT */
       0xCD, 0x80,                   /* int 0x80 */
-      0xFA, 0xF4, 0xEB, 0xFC        /* cli; hlt; jmp */
+      0xEB, 0xFE                    /* jmp $ if SYS_EXIT unexpectedly returns */
   };
   uintptr_t trampoline = USER_APP_STACK_BASE + 16u;
   for (size_t i = 0; i < sizeof(exit_trampoline); i++) {
