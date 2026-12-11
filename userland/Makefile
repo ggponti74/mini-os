@@ -19,7 +19,7 @@ ifeq ($(OS),Windows_NT)
 	-fno-builtin -I../kernel -O2 $(WIN_CFLAGS)
 else
     MKDIR_P = mkdir -p $(1)
-    CLEAN_FILES = rm -f $(OBJS) $(TARGET) $(EDITOR_OBJS) $(EDIT_BIN) $(EDITOR_OBJ_DIR)/edit.elf $(NEWLIB_SMOKE_BIN) $(NEWLIB_SMOKE_ELF) $(RING3_SMOKE_BIN) $(RING3_SMOKE_OBJ) $(EDITOR_OBJ_DIR)/ring3-smoke.elf
+    CLEAN_FILES = rm -f $(OBJS) $(TARGET) $(EDITOR_OBJS) $(EDIT_BIN) $(EDITOR_OBJ_DIR)/edit.elf $(NEWLIB_SMOKE_BIN) $(NEWLIB_SMOKE_ELF) $(RING3_SMOKE_BIN) $(RING3_SMOKE_OBJ) $(EDITOR_OBJ_DIR)/ring3-smoke.elf $(DEMO_BIN) $(DEMO_OBJ) $(EDITOR_OBJ_DIR)/demo.elf
     GCC_INC := $(shell $(CC) -print-file-name=include)
     CFLAGS := -m32 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -fPIC -fno-stack-protector \
 	-fno-builtin -nostdinc -I../kernel -O2 -isystem $(GCC_INC)
