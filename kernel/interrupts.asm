@@ -205,6 +205,13 @@ exception_common:
     lea esi, [esp + 48]      ; vector, error, EIP, CS
     mov ebp, esp
     and esp, 0xFFFFFFF0
+    test dword [esi + 12], 3
+    jz .kernel_exception_stack
+    push dword [esi + 20]   ; user ESP from privilege-transition frame
+    jmp .exception_args
+.kernel_exception_stack:
+    push dword 0            ; no user ESP on a ring-0 exception
+.exception_args:
     push dword [esi + 12]   ; CS
     push dword [esi + 8]    ; EIP
     push dword [esi + 4]    ; error code
