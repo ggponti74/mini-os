@@ -93,6 +93,10 @@ int paging_user_range_valid(uintptr_t address, size_t length, int write) {
     uint32_t *table =
         (uint32_t *)(uintptr_t)(directory_entry & PAGE_ADDRESS_MASK);
     uint32_t page_entry = table[table_index];
+    if (!(page_entry & PAGING_PAGE_PRESENT) && active_address_space &&
+        address_space_resolve_app_page(active_address_space, page, write)) {
+      page_entry = table[table_index];
+    }
     if ((page_entry & (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)) !=
         (PAGING_PAGE_PRESENT | PAGING_PAGE_USER) ||
         (write && !(page_entry & PAGING_PAGE_WRITABLE))) {
@@ -305,6 +309,7 @@ int paging_address_space_create(paging_address_space_t *space) {
 
   space->directory_frame = 0;
   space->user_table_frame = 0;
+  space->readonly_end = USER_APP_LOAD_BASE;
   for (uint32_t i = 0; i < PAGING_APP_PAGE_COUNT; i++) {
     space->app_frames[i] = 0;
   }
@@ -563,12 +568,23 @@ int paging_address_space_unmap(paging_address_space_t *space,
 }
 
 
+int paging_address_space_set_readonly_end(paging_address_space_t *space,
+                                          uintptr_t readonly_end) {
+  if (!space || !space->directory_frame || active_address_space == space ||
+      readonly_end < USER_APP_LOAD_BASE ||
+      readonly_end > USER_APP_LOAD_BASE + USER_APP_MAX_SIZE ||
+      (readonly_end & (PAGE_SIZE - 1u)) != 0) {
+    return -1;
+  }
+  space->readonly_end = readonly_end;
+  return 0;
+}
+
 int paging_address_space_allocate_page(paging_address_space_t *space,
                                        uintptr_t virtual_address,
                                        uint32_t flags,
                                        uintptr_t *physical_address) {
   if (!space || !space->directory_frame || !space->user_table_frame ||
-      active_address_space == space ||
       virtual_address < USER_APP_LOAD_BASE ||
       virtual_address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE ||
       (virtual_address & (PAGE_SIZE - 1u)) != 0 ||
@@ -598,6 +614,40 @@ int paging_address_space_allocate_page(paging_address_space_t *space,
     *physical_address = frame;
   }
   return 0;
+}
+
+
+static int address_space_resolve_app_page(paging_address_space_t *space,
+                                          uintptr_t address, int write) {
+  if (!space || !paging_address_space_is_active(space) ||
+      address < USER_APP_LOAD_BASE ||
+      address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE) {
+    return 0;
+  }
+
+  uintptr_t page = address & ~(uintptr_t)(PAGE_SIZE - 1u);
+  uint32_t flags = USER_REQUIRED_FLAGS;
+  if (page >= space->readonly_end) {
+    flags |= PAGING_PAGE_WRITABLE;
+  } else if (write) {
+    return 0;
+  }
+
+  uintptr_t physical = 0;
+  return paging_address_space_allocate_page(space, page, flags, &physical) == 0;
+}
+
+int paging_address_space_resolve_fault(uint32_t error_code) {
+  uint32_t address;
+  __asm__ volatile("mov %%cr2, %0" : "=r"(address));
+  /* Only resolve a user-mode, not-present fault in the app image/heap window. */
+  if ((error_code & 0x5u) != 0x4u || !active_address_space ||
+      address < USER_APP_LOAD_BASE ||
+      address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE) {
+    return 0;
+  }
+  return address_space_resolve_app_page(
+      active_address_space, address, (error_code & 0x2u) != 0);
 }
 
 int paging_address_space_get_mapping(paging_address_space_t *space,
