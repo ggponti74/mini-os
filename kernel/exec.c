@@ -32,6 +32,9 @@ static int exec_build_user_arguments(int argc, char **argv,
     return -1;
   }
 
+  if ((uintptr_t)argc >= USER_APP_STACK_SIZE / sizeof(uint32_t)) {
+    return -1;
+  }
   uintptr_t pointer_bytes = ((uintptr_t)argc + 1u) * sizeof(uint32_t);
   if (pointer_bytes > USER_APP_STACK_SIZE) {
     return -1;
