@@ -22,7 +22,7 @@ static paging_address_space_t *running_address_space;
 void exec_user_exit(int status) __attribute__((noreturn));
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
                           uint32_t code_segment,
-                          uintptr_t user_stack_pointer) __attribute__((noreturn));
+                          uintptr_t user_stack_pointer);
 
 /*
  * Copy argv strings and the pointer vector into the application's private
