@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #include "display.h"
+#include "gdt.h"
 #include "fs/initrd.h"
 #include "fs/vfs.h"
 #include "keyboard.h"
@@ -12,6 +13,15 @@
 
 extern int exec_app_call(int (*entry)(int argc, char **argv), int argc,
                          char **argv, uintptr_t stack_top);
+extern void exec_app_exit(int status) __attribute__((noreturn));
+
+#define APP_KERNEL_STACK_SIZE 16384u
+static uint8_t app_kernel_stack[APP_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
+static paging_address_space_t *running_address_space;
+
+void exec_user_exit(int status) __attribute__((noreturn));
+void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
+                          uint32_t code_segment) __attribute__((noreturn));
 
 static void exec_zero_binary_window(uint8_t *image) {
   for (uintptr_t i = 0; i < USER_APP_MAX_SIZE; i++) {
@@ -69,10 +79,27 @@ static int exec_build_user_arguments(int argc, char **argv,
     user_argv[i] = (char *)cursor;
   }
 
+  /* A tiny user-mode return trampoline turns main()'s ret into SYS_EXIT. */
+  static const uint8_t exit_trampoline[] = {
+      0x89, 0xC3,                   /* mov ebx, eax */
+      0xB8, 0x01, 0x00, 0x00, 0x00, /* mov eax, SYS_EXIT */
+      0xCD, 0x80,                   /* int 0x80 */
+      0xEB, 0xFE                    /* jmp $ if SYS_EXIT unexpectedly returns */
+  };
+  uintptr_t trampoline = USER_APP_STACK_BASE + 16u;
+  for (size_t i = 0; i < sizeof(exit_trampoline); i++) {
+    ((uint8_t *)trampoline)[i] = exit_trampoline[i];
+  }
+
   cursor &= ~(uintptr_t)0x0Fu;
-  if (cursor < USER_APP_STACK_BASE + 32u) {
+  if (cursor < USER_APP_STACK_BASE + 64u) {
     return -1;
   }
+  cursor -= 20u; /* Match the i386 cdecl entry alignment (ESP mod 16 = 12). */
+  uint32_t *initial_frame = (uint32_t *)cursor;
+  initial_frame[0] = (uint32_t)trampoline;
+  initial_frame[1] = (uint32_t)argc;
+  initial_frame[2] = (uint32_t)(uintptr_t)user_argv;
 
   *user_argv_out = user_argv;
   *call_stack_out = cursor;
@@ -147,14 +174,77 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   binary_main_t entry = (binary_main_t)binary_image;
 
   /*
-   * The application now runs with its private mappings and initial stack.
-   * This transition intentionally remains CPL0 for this integration step;
-   * the next step will replace the call with the Ring-3 iret entry path.
+   * Ring 3 uses a private TSS entry stack for interrupts and syscalls. The
+   * suspended kernel caller remains on its original stack until SYS_EXIT.
    */
+  running_address_space = &address_space;
+  gdt_set_kernel_stack((uintptr_t)(app_kernel_stack + sizeof(app_kernel_stack)));
   int result = exec_app_call(entry, argc, user_argv, user_call_stack);
 
-  (void)paging_address_space_deactivate(&address_space);
+  running_address_space = 0;
+  if (paging_address_space_is_active(&address_space)) {
+    (void)paging_address_space_deactivate(&address_space);
+  }
+  gdt_set_kernel_stack(KERNEL_STACK_TOP);
   paging_address_space_destroy(&address_space);
   syscall_reset_app_heap();
   return result;
+}
+
+
+/* Called from the ring-0 syscall path while running on the TSS kernel stack. */
+void exec_user_exit(int status) {
+  if (running_address_space &&
+      paging_address_space_is_active(running_address_space)) {
+    (void)paging_address_space_deactivate(running_address_space);
+  }
+  syscall_reset_app_heap();
+  gdt_set_kernel_stack(KERNEL_STACK_TOP);
+  exec_app_exit(status);
+}
+
+/* Page faults in user mode terminate only the current application. */
+void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
+                          uint32_t code_segment) {
+  if ((code_segment & 3u) == 3u && running_address_space &&
+      paging_address_space_is_active(running_address_space)) {
+    kprint_color("\nApplication page fault at ", COLOR_DEFAULT);
+    print_hex32(instruction);
+    kprint_color(" (error ", COLOR_DEFAULT);
+    print_hex32(error_code);
+    kprint_color(")\n", COLOR_DEFAULT);
+    exec_user_exit(-1);
+  }
+  page_fault_handler(error_code);
+}
+
+
+/* All architecturally defined CPU exceptions terminate a ring-3 app. */
+void exec_user_exception(uint32_t vector, uint32_t error_code,
+                         uint32_t instruction, uint32_t code_segment)
+    __attribute__((noreturn));
+void exec_user_exception(uint32_t vector, uint32_t error_code,
+                         uint32_t instruction, uint32_t code_segment) {
+  if ((code_segment & 3u) == 3u && running_address_space &&
+      paging_address_space_is_active(running_address_space)) {
+    kprint_color("\nApplication exception ", COLOR_DEFAULT);
+    print_hex32(vector);
+    kprint_color(" at ", COLOR_DEFAULT);
+    print_hex32(instruction);
+    kprint_color(" (error ", COLOR_DEFAULT);
+    print_hex32(error_code);
+    kprint_color(")\n", COLOR_DEFAULT);
+    exec_user_exit(-128 - (int)vector);
+  }
+
+  kprint_color("\nFATAL CPU EXCEPTION ", COLOR_DEFAULT);
+  print_hex32(vector);
+  kprint_color(" at ", COLOR_DEFAULT);
+  print_hex32(instruction);
+  kprint_color(" (error ", COLOR_DEFAULT);
+  print_hex32(error_code);
+  kprint_color(")\n", COLOR_DEFAULT);
+  for (;;) {
+    __asm__ volatile("cli; hlt");
+  }
 }
