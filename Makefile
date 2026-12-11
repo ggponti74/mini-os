@@ -105,7 +105,7 @@ $(BUILD)/fs/initrd_data.o: kernel/fs/initrd_data.S initrd.tar | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
-$(BUILD)/ring3-smoke: userland/Makefile userland/ring3_smoke.S | $(BUILD)
+$(BUILD)/ring3-smoke: userland/Makefile userland/flat.ld userland/ring3_smoke.S | $(BUILD)
 	$(MAKE) -C userland ring3-smoke
 
 $(BUILD)/edit: userland/Makefile userland/libsys/apps/editor.c \
