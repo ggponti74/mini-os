@@ -21,7 +21,8 @@ static paging_address_space_t *running_address_space;
 
 void exec_user_exit(int status) __attribute__((noreturn));
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
-                          uint32_t code_segment) __attribute__((noreturn));
+                          uint32_t code_segment,
+                          uintptr_t user_stack_pointer) __attribute__((noreturn));
 
 /*
  * Copy argv strings and the pointer vector into the application's private
@@ -242,10 +243,11 @@ void exec_user_exit(int status) {
 
 /* Page faults in user mode terminate only the current application. */
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
-                          uint32_t code_segment) {
+                          uint32_t code_segment,
+                          uintptr_t user_stack_pointer) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
-    if (paging_address_space_resolve_fault(error_code, 0)) {
+    if (paging_address_space_resolve_fault(error_code, user_stack_pointer)) {
       return;
     }
     kprint_color("\nApplication page fault at ", COLOR_DEFAULT);
