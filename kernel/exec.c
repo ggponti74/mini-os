@@ -95,7 +95,7 @@ static int exec_build_user_arguments(int argc, char **argv,
   if (cursor < USER_APP_STACK_BASE + 64u) {
     return -1;
   }
-  cursor -= 12u;
+  cursor -= 20u; /* Match the i386 cdecl entry alignment (ESP mod 16 = 12). */
   uint32_t *initial_frame = (uint32_t *)cursor;
   initial_frame[0] = (uint32_t)trampoline;
   initial_frame[1] = (uint32_t)argc;
