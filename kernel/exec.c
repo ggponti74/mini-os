@@ -284,12 +284,14 @@ void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
 
 /* All architecturally defined CPU exceptions terminate a ring-3 app. */
 void exec_user_exception(uint32_t vector, uint32_t error_code,
-                         uint32_t instruction, uint32_t code_segment)
-    __attribute__((noreturn));
+                         uint32_t instruction, uint32_t code_segment);
 void exec_user_exception(uint32_t vector, uint32_t error_code,
                          uint32_t instruction, uint32_t code_segment) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
+    if (vector == 14u && paging_address_space_resolve_fault(error_code)) {
+      return;
+    }
     kprint_color("\nApplication exception ", COLOR_DEFAULT);
     print_hex32(vector);
     kprint_color(" at ", COLOR_DEFAULT);
