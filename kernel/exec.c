@@ -23,12 +23,6 @@ void exec_user_exit(int status) __attribute__((noreturn));
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
                           uint32_t code_segment) __attribute__((noreturn));
 
-static void exec_zero_binary_window(uint8_t *image) {
-  for (uintptr_t i = 0; i < USER_APP_MAX_SIZE; i++) {
-    image[i] = 0;
-  }
-}
-
 /*
  * Copy argv strings and the pointer vector into the application's private
  * stack. The assembly entry helper will add the ordinary cdecl call frame.
@@ -149,71 +143,53 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   if (!file) {
     return -1;
   }
-  if (file->length == 0) {
-    return -1;
-  }
-  if (file->length > USER_APP_MAX_SIZE) {
+
+  const uint8_t *binary_image = 0;
+  uint32_t file_length = 0;
+  if (initrd_exec_acquire(file, &binary_image, &file_length) != 0) {
     return -3;
   }
-
-  uint8_t *binary_image = (uint8_t *)USER_APP_LOAD_BASE;
-  exec_zero_binary_window(binary_image);
-  if (vfs_read(file, 0, file->length, binary_image) != file->length) {
+  if (file_length > USER_APP_MAX_SIZE) {
+    initrd_exec_release(file);
     return -3;
   }
 
   uint32_t entry_offset = 0;
   uint32_t readonly_end = 0;
-  if (exec_validate_image(binary_image, file->length,
+  if (exec_validate_image(binary_image, file_length,
                            &entry_offset, &readonly_end) != 0) {
+    initrd_exec_release(file);
     return -3;
   }
 
   paging_address_space_t address_space = {0};
   if (paging_address_space_create(&address_space) != 0) {
+    initrd_exec_release(file);
     return -3;
   }
 
-  /* Set the protection boundary before any demand-faulted page is mapped. */
+  /* Keep the executable's backing bytes stable until its address space dies. */
   if (paging_address_space_set_readonly_end(
-          &address_space, USER_APP_LOAD_BASE + readonly_end) != 0) {
+          &address_space, USER_APP_LOAD_BASE + readonly_end) != 0 ||
+      paging_address_space_set_backing(&address_space, binary_image,
+                                       file_length) != 0) {
     paging_address_space_destroy(&address_space);
+    initrd_exec_release(file);
     return -3;
   }
 
-  /* Load only file-backed pages. BSS and heap pages are zeroed on demand. */
-  uintptr_t file_pages =
-      ((uintptr_t)file->length + PAGE_SIZE - 1u) / PAGE_SIZE;
-  for (uintptr_t page = 0; page < file_pages; page++) {
-    uintptr_t offset = page * PAGE_SIZE;
-    uint32_t flags = PAGING_PAGE_PRESENT | PAGING_PAGE_USER;
-    if (offset >= readonly_end) {
-      flags |= PAGING_PAGE_WRITABLE;
-    }
-    uintptr_t frame = 0;
-    if (paging_address_space_allocate_page(
-            &address_space, USER_APP_LOAD_BASE + offset, flags, &frame) != 0) {
-      paging_address_space_destroy(&address_space);
-      return -3;
-    }
-    uint8_t *destination = (uint8_t *)frame;
-    uintptr_t remaining = (uintptr_t)file->length - offset;
-    uintptr_t bytes = remaining < PAGE_SIZE ? remaining : PAGE_SIZE;
-    const uint8_t *source = binary_image + offset;
-    for (uintptr_t byte = 0; byte < bytes; byte++) {
-      destination[byte] = source[byte];
-    }
-  }
-
+  /* All image pages, including text and rodata, are populated on first use. */
   uintptr_t user_stack_top = 0;
   if (paging_address_space_create_user_stack(&address_space,
                                              &user_stack_top) != 0) {
     paging_address_space_destroy(&address_space);
+    initrd_exec_release(file);
     return -3;
   }
 
   if (paging_address_space_activate(&address_space) != 0) {
     paging_address_space_destroy(&address_space);
+    initrd_exec_release(file);
     return -3;
   }
 
@@ -223,6 +199,7 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
                                 &user_call_stack) != 0) {
     (void)paging_address_space_deactivate(&address_space);
     paging_address_space_destroy(&address_space);
+    initrd_exec_release(file);
     return -3;
   }
 
@@ -247,10 +224,10 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   }
   gdt_set_kernel_stack(KERNEL_STACK_TOP);
   paging_address_space_destroy(&address_space);
+  initrd_exec_release(file);
   syscall_reset_app_heap();
   return result;
 }
-
 
 /* Called from the ring-0 syscall path while running on the TSS kernel stack. */
 void exec_user_exit(int status) {
