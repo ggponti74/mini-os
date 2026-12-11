@@ -22,6 +22,7 @@ static uint8_t *extended_file_data;
 static int extended_file_in_use;
 static uint32_t node_count = 0;
 static vfs_node_t initrd_root;
+static vfs_node_t *exec_pinned_node;
 
 extern void itoa(uint32_t val, char *buf);
 
@@ -35,6 +36,9 @@ static uint32_t initrd_node_index(const vfs_node_t *node) {
 }
 
 static void initrd_remove_node_at(uint32_t index) {
+  if (exec_pinned_node) {
+    return;
+  }
   if (file_pool[index].node.device_data == extended_file_data) {
     extended_file_in_use = 0;
   }
@@ -106,7 +110,7 @@ int initrd_copy_file(const char *src_name, const char *dest_name) {
 // Move / Rename a file
 int initrd_move_file(const char *old_name, const char *new_name) {
   vfs_node_t *file = initrd_find_file(old_name);
-  if (!file || (file->flags & FS_DIRECTORY) || !new_name || !*new_name)
+  if (!file || file == exec_pinned_node || (file->flags & FS_DIRECTORY) || !new_name || !*new_name)
     return -1;
 
   size_t destination_length = strlen(new_name);
@@ -145,6 +149,9 @@ int initrd_move_file(const char *old_name, const char *new_name) {
 
 // Remove / Delete a file from the pool
 int initrd_remove_file(const char *filename) {
+  if (exec_pinned_node) {
+    return -1;
+  }
   if (!filename)
     return -1;
 
@@ -179,6 +186,9 @@ int initrd_remove_file(const char *filename) {
 }
 
 int initrd_remove_directory(const char *dirname) {
+  if (exec_pinned_node) {
+    return -1;
+  }
   if (!dirname)
     return -1;
 
@@ -459,6 +469,25 @@ void initrd_cat_file(const char *filename) {
   }
 }
 
+int initrd_exec_acquire(vfs_node_t *node, const uint8_t **data,
+                        uint32_t *length) {
+  if (!node || !data || !length || exec_pinned_node ||
+      !(node->flags & FS_FILE) || !node->device_data || node->length == 0 ||
+      initrd_node_index(node) == node_count) {
+    return -1;
+  }
+  exec_pinned_node = node;
+  *data = (const uint8_t *)node->device_data;
+  *length = node->length;
+  return 0;
+}
+
+void initrd_exec_release(vfs_node_t *node) {
+  if (node && exec_pinned_node == node) {
+    exec_pinned_node = NULL;
+  }
+}
+
 static uint32_t initrd_read_file(vfs_node_t *node, uint32_t offset,
                                  uint32_t size, uint8_t *buffer) {
   if (!node || !node->device_data || offset >= node->length)
@@ -474,7 +503,7 @@ static uint32_t initrd_read_file(vfs_node_t *node, uint32_t offset,
 
 static uint32_t initrd_write_file(vfs_node_t *node, uint32_t offset,
                                   uint32_t size, const uint8_t *buffer) {
-  if (!node || !node->device_data || !buffer)
+  if (!node || node == exec_pinned_node || !node->device_data || !buffer)
     return 0;
   uint32_t capacity = MAX_FILE_SIZE;
   if (node->device_data == extended_file_data) {
@@ -507,7 +536,7 @@ static uint32_t initrd_write_file(vfs_node_t *node, uint32_t offset,
 }
 
 static int initrd_truncate_file(vfs_node_t *node, uint32_t length) {
-  if (!node || !(node->flags & FS_FILE) || !node->device_data ||
+  if (!node || node == exec_pinned_node || !(node->flags & FS_FILE) || !node->device_data ||
       length > INITRD_MAX_FILE_SIZE) {
     return -1;
   }
