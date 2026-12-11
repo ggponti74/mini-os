@@ -37,11 +37,11 @@ static int exec_build_user_arguments(int argc, char **argv,
     return -1;
   }
 
-  if ((uintptr_t)argc >= USER_APP_STACK_SIZE / sizeof(uint32_t)) {
+  if ((uintptr_t)argc >= USER_APP_STACK_INITIAL_SIZE / sizeof(uint32_t)) {
     return -1;
   }
   uintptr_t pointer_bytes = ((uintptr_t)argc + 1u) * sizeof(uint32_t);
-  if (pointer_bytes > USER_APP_STACK_SIZE) {
+  if (pointer_bytes > USER_APP_STACK_INITIAL_SIZE) {
     return -1;
   }
 
@@ -57,13 +57,13 @@ static int exec_build_user_arguments(int argc, char **argv,
 
     size_t length = 0;
     while (argv[i][length] != '\0') {
-      if (length >= USER_APP_STACK_SIZE) {
+      if (length >= USER_APP_STACK_INITIAL_SIZE) {
         return -1;
       }
       length++;
     }
 
-    if ((uintptr_t)length + 1u > cursor - USER_APP_STACK_BASE) {
+    if ((uintptr_t)length + 1u > cursor - USER_APP_STACK_INITIAL_BASE) {
       return -1;
     }
 
@@ -87,7 +87,7 @@ static int exec_build_user_arguments(int argc, char **argv,
   }
 
   cursor &= ~(uintptr_t)0x0Fu;
-  if (cursor < USER_APP_STACK_BASE + 64u) {
+  if (cursor < USER_APP_STACK_INITIAL_BASE + 64u) {
     return -1;
   }
   cursor -= 20u; /* Match the i386 cdecl entry alignment (ESP mod 16 = 12). */
