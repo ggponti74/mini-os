@@ -2,9 +2,11 @@
 global exec_app_call
 global exec_app_exit
 
-; int exec_app_call(int (*entry)(int, char **), int argc, char **argv)
+; int exec_app_call(entry, argc, argv, stack_top)
 ; Save the kernel caller's callee-saved registers and stack so SYS_EXIT can
 ; abandon the application stack and return directly to exec_flat_binary().
+; The application stack is private/user-mapped, although execution remains
+; CPL0 until the dedicated Ring-3 transition is introduced.
 exec_app_call:
     push ebp
     mov ebp, esp
@@ -17,8 +19,10 @@ exec_app_call:
     mov eax, [ebp + 8]
     mov edx, [ebp + 12]
     mov ecx, [ebp + 16]
+    mov ebx, [ebp + 20]
 
-    ; Match the i386 ABI's 16-byte stack alignment at the application call.
+    ; Switch to the supplied application stack and obey i386 call alignment.
+    mov esp, ebx
     and esp, 0xfffffff0
     sub esp, 8
     push ecx
@@ -35,7 +39,7 @@ exec_app_call:
 
 ; int exec_app_exit(int status)
 ; With no running application, return the status normally. Otherwise restore
-; exec_app_call's saved stack and return from that function with the exit code.
+; exec_app_call's saved kernel stack and return from that function with status.
 exec_app_exit:
     mov eax, [esp + 4]
     mov edx, [app_exit_stack]
