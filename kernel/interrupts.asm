@@ -110,14 +110,15 @@ syscall_stub:
     mov ds, ax
     mov es, ax
     lea esi, [esp + 16]      ; address of the PUSHA register frame
-    push dword [esi + 20]    ; arg2 (EDX)
-    push dword [esi + 24]    ; arg1 (ECX)
-    push dword [esi + 16]    ; arg3 (EBX)
+    push dword [esi + 20]    ; arg3 (EDX)
+    push dword [esi + 24]    ; arg2 (ECX)
+    push dword [esi + 16]    ; arg1 (EBX)
     push dword [esi + 28]    ; syscall number (EAX)
     call syscall_dispatch
     add esp, 16
     cmp dword [esi + 28], SYS_EXIT
     jne .syscall_return
+    cli
     push eax
     call exec_user_exit
     add esp, 4
@@ -182,6 +183,7 @@ ISR_NOERR 31
 
 exception_common:
     cli
+    cld
     pusha
     push ds
     push es
