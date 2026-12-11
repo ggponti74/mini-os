@@ -676,8 +676,9 @@ int paging_address_space_resolve_fault(uint32_t error_code,
   uintptr_t page = fault & ~(uintptr_t)(PAGE_SIZE - 1u);
   if (page < USER_APP_STACK_BASE || page >= USER_APP_STACK_TOP ||
       page + PAGE_SIZE != active_address_space->stack_commit_low ||
-      fault > user_stack_pointer ||
-      user_stack_pointer - fault > 32u) {
+      (fault > user_stack_pointer
+           ? fault - user_stack_pointer
+           : user_stack_pointer - fault) > 32u) {
     return 0;
   }
 
