@@ -110,7 +110,8 @@ int initrd_copy_file(const char *src_name, const char *dest_name) {
 // Move / Rename a file
 int initrd_move_file(const char *old_name, const char *new_name) {
   vfs_node_t *file = initrd_find_file(old_name);
-  if (!file || file == exec_pinned_node || (file->flags & FS_DIRECTORY) || !new_name || !*new_name)
+  if (!file || file == exec_pinned_node || (file->flags & FS_DIRECTORY) ||
+      !new_name || !*new_name)
     return -1;
 
   size_t destination_length = strlen(new_name);
@@ -536,8 +537,8 @@ static uint32_t initrd_write_file(vfs_node_t *node, uint32_t offset,
 }
 
 static int initrd_truncate_file(vfs_node_t *node, uint32_t length) {
-  if (!node || node == exec_pinned_node || !(node->flags & FS_FILE) || !node->device_data ||
-      length > INITRD_MAX_FILE_SIZE) {
+  if (!node || node == exec_pinned_node || !(node->flags & FS_FILE) ||
+      !node->device_data || length > INITRD_MAX_FILE_SIZE) {
     return -1;
   }
 
@@ -623,6 +624,7 @@ static vfs_node_t *initrd_create_file(vfs_node_t *parent, const char *name,
 vfs_node_t *initrd_init(void) {
   // 1. Setup Root Directory Node
   node_count = 0;
+  exec_pinned_node = NULL;
   extended_file_in_use = 0;
   extended_file_data = (uint8_t *)INITRD_FILE_STORAGE_BASE;
   initrd_root.name[0] = '\0';
