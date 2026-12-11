@@ -340,6 +340,16 @@ int paging_address_space_create(paging_address_space_t *space) {
     user_table[USER_TABLE_INDEX(address)] = 0;
   }
 
+  /*
+   * The stack occupies a separate high range in this same private table.
+   * Clear its copied supervisor identity entries so user mode cannot access
+   * those physical frames through the stack window.
+   */
+  for (uintptr_t address = USER_APP_STACK_BASE;
+       address < USER_APP_STACK_TOP; address += PAGE_SIZE) {
+    user_table[USER_TABLE_INDEX(address)] = 0;
+  }
+
   directory[USER_DIRECTORY_INDEX] =
       (uint32_t)user_table_frame | PAGING_PAGE_PRESENT |
       PAGING_PAGE_WRITABLE | PAGING_PAGE_USER;
@@ -411,10 +421,21 @@ void paging_address_space_destroy(paging_address_space_t *space) {
   }
 
   /*
-   * Only the directory and its private page table are owned here. Physical
-   * frames mapped into the application window belong to the caller.
+   * The dedicated stack frames are owned by this address space. Application
+   * image/data frames remain caller-owned and are deliberately not released.
    */
   if (space->user_table_frame) {
+    uint32_t *table = address_space_table(space);
+    for (uintptr_t address = USER_APP_STACK_BASE;
+         address < USER_APP_STACK_TOP; address += PAGE_SIZE) {
+      uint32_t index = USER_TABLE_INDEX(address);
+      uint32_t entry = table[index];
+      if ((entry & (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)) ==
+          (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)) {
+        pmm_free_frame(entry & PAGE_ADDRESS_MASK);
+        table[index] = 0;
+      }
+    }
     pmm_free_frame(space->user_table_frame);
   }
   if (space->directory_frame) {
@@ -422,6 +443,59 @@ void paging_address_space_destroy(paging_address_space_t *space) {
   }
   space->directory_frame = 0;
   space->user_table_frame = 0;
+}
+
+int paging_address_space_create_user_stack(paging_address_space_t *space,
+                                           uintptr_t *stack_top) {
+  if (!space || !space->directory_frame || !space->user_table_frame ||
+      !stack_top) {
+    return -1;
+  }
+
+  uint32_t *table = address_space_table(space);
+  const uintptr_t page_count = USER_APP_STACK_SIZE / PAGE_SIZE;
+
+  /* Do not replace an existing mapping or silently allocate a second stack. */
+  for (uintptr_t i = 0; i < page_count; i++) {
+    uintptr_t address = USER_APP_STACK_BASE + i * PAGE_SIZE;
+    if (table[USER_TABLE_INDEX(address)] & PAGING_PAGE_PRESENT) {
+      return -1;
+    }
+  }
+
+  uintptr_t mapped = 0;
+  for (; mapped < page_count; mapped++) {
+    uintptr_t address = USER_APP_STACK_BASE + mapped * PAGE_SIZE;
+    uintptr_t frame = pmm_alloc_frame();
+    if (!frame) {
+      break;
+    }
+
+    zero_page((uint32_t *)frame);
+    table[USER_TABLE_INDEX(address)] =
+        (uint32_t)frame | USER_REQUIRED_FLAGS | PAGING_PAGE_WRITABLE;
+    if (active_address_space == space) {
+      __asm__ volatile("invlpg (%0)" : : "r"(address) : "memory");
+    }
+  }
+
+  if (mapped != page_count) {
+    while (mapped > 0) {
+      mapped--;
+      uintptr_t address = USER_APP_STACK_BASE + mapped * PAGE_SIZE;
+      uint32_t index = USER_TABLE_INDEX(address);
+      uintptr_t frame = table[index] & PAGE_ADDRESS_MASK;
+      table[index] = 0;
+      pmm_free_frame(frame);
+      if (active_address_space == space) {
+        __asm__ volatile("invlpg (%0)" : : "r"(address) : "memory");
+      }
+    }
+    return -1;
+  }
+
+  *stack_top = USER_APP_STACK_TOP;
+  return 0;
 }
 
 int paging_address_space_map(paging_address_space_t *space,
@@ -477,9 +551,13 @@ int paging_address_space_get_mapping(paging_address_space_t *space,
                                      uintptr_t virtual_address,
                                      uintptr_t *physical_address,
                                      uint32_t *flags) {
+  int in_application =
+      virtual_address >= USER_APP_LOAD_BASE &&
+      virtual_address < USER_APP_LOAD_BASE + USER_APP_MAX_SIZE;
+  int in_stack = virtual_address >= USER_APP_STACK_BASE &&
+                 virtual_address < USER_APP_STACK_TOP;
   if (!space || !space->directory_frame || !space->user_table_frame ||
-      virtual_address < USER_APP_LOAD_BASE ||
-      virtual_address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE) {
+      (!in_application && !in_stack)) {
     return -1;
   }
 
