@@ -217,3 +217,34 @@ void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
   }
   page_fault_handler(error_code);
 }
+
+
+/* All architecturally defined CPU exceptions terminate a ring-3 app. */
+void exec_user_exception(uint32_t vector, uint32_t error_code,
+                         uint32_t instruction, uint32_t code_segment)
+    __attribute__((noreturn));
+void exec_user_exception(uint32_t vector, uint32_t error_code,
+                         uint32_t instruction, uint32_t code_segment) {
+  if ((code_segment & 3u) == 3u && running_address_space &&
+      paging_address_space_is_active(running_address_space)) {
+    kprint_color("\nApplication exception ", COLOR_DEFAULT);
+    print_hex32(vector);
+    kprint_color(" at ", COLOR_DEFAULT);
+    print_hex32(instruction);
+    kprint_color(" (error ", COLOR_DEFAULT);
+    print_hex32(error_code);
+    kprint_color(")\n", COLOR_DEFAULT);
+    exec_user_exit(-128 - (int)vector);
+  }
+
+  kprint_color("\nFATAL CPU EXCEPTION ", COLOR_DEFAULT);
+  print_hex32(vector);
+  kprint_color(" at ", COLOR_DEFAULT);
+  print_hex32(instruction);
+  kprint_color(" (error ", COLOR_DEFAULT);
+  print_hex32(error_code);
+  kprint_color(")\n", COLOR_DEFAULT);
+  for (;;) {
+    __asm__ volatile("cli; hlt");
+  }
+}
