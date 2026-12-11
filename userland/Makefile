@@ -19,7 +19,7 @@ ifeq ($(OS),Windows_NT)
 	-fno-builtin -I../kernel -O2 $(WIN_CFLAGS)
 else
     MKDIR_P = mkdir -p $(1)
-    CLEAN_FILES = rm -f $(OBJS) $(TARGET) $(EDITOR_OBJS) $(EDIT_BIN) $(EDITOR_OBJ_DIR)/edit.elf $(NEWLIB_SMOKE_BIN) $(NEWLIB_SMOKE_ELF)
+    CLEAN_FILES = rm -f $(OBJS) $(TARGET) $(EDITOR_OBJS) $(EDIT_BIN) $(EDITOR_OBJ_DIR)/edit.elf $(NEWLIB_SMOKE_BIN) $(NEWLIB_SMOKE_ELF) $(RING3_SMOKE_BIN) $(RING3_SMOKE_OBJ) $(EDITOR_OBJ_DIR)/ring3-smoke.elf
     GCC_INC := $(shell $(CC) -print-file-name=include)
     CFLAGS := -m32 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -fPIC -fno-stack-protector \
 	-fno-builtin -nostdinc -I../kernel -O2 -isystem $(GCC_INC)
@@ -29,9 +29,9 @@ SRCS := libsys/stubs.c libsys/apps/editor.c
 OBJS := $(SRCS:.c=.o)
 TARGET := libsys/libsys.a
 EDIT_BIN := ../build/edit
+EDITOR_OBJ_DIR := ../build/userland
 RING3_SMOKE_BIN := ../build/ring3-smoke
 RING3_SMOKE_OBJ := $(EDITOR_OBJ_DIR)/ring3_smoke.o
-EDITOR_OBJ_DIR := ../build/userland
 EDITOR_OBJS := $(EDITOR_OBJ_DIR)/editor_start.o \
 	$(EDITOR_OBJ_DIR)/editor_entry.o $(EDITOR_OBJ_DIR)/editor.o \
 	$(EDITOR_OBJ_DIR)/editor_syscall.o
