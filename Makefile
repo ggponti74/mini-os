@@ -105,6 +105,9 @@ $(BUILD)/fs/initrd_data.o: kernel/fs/initrd_data.S initrd.tar | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
+$(BUILD)/ring3-smoke: userland/Makefile userland/ring3_smoke.S | $(BUILD)
+	$(MAKE) -C userland ring3-smoke
+
 $(BUILD)/edit: userland/Makefile userland/libsys/apps/editor.c \
                  userland/libsys/apps/editor.h \
                  userland/libsys/apps/editor_entry.c \
@@ -115,7 +118,7 @@ $(BUILD)/edit: userland/Makefile userland/libsys/apps/editor.c \
 
 INITRD_OPTIONAL_APPS := $(wildcard $(BUILD)/newlib-smoke)
 
-initrd.tar: $(BUILD)/edit $(INITRD_OPTIONAL_APPS) $(INITRD_SOURCE) bin/demo music.cfg
+initrd.tar: $(BUILD)/edit $(BUILD)/ring3-smoke $(INITRD_OPTIONAL_APPS) $(INITRD_SOURCE) bin/demo music.cfg
 	$(INITRD_COMMAND)
 
 ifeq ($(OS),Windows_NT)
