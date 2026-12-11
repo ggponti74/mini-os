@@ -38,7 +38,7 @@ exec_app_call:
 ; Called from a ring-0 handler on the dedicated TSS stack. Restore the
 ; suspended kernel caller and its original interrupt-enable state.
 exec_app_exit:
-    mov eax, [esp + 4]
+    mov ecx, [esp + 4]
     mov edx, [app_exit_stack]
     test edx, edx
     jz .return_status
@@ -54,6 +54,7 @@ exec_app_exit:
     pop esi
     pop ebx
     pop ebp
+    mov eax, ecx
     push dword [app_exit_eflags]
     popfd
     ret
