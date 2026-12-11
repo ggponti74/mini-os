@@ -80,7 +80,7 @@ static int exec_build_user_arguments(int argc, char **argv,
       0xCD, 0x80,                   /* int 0x80 */
       0xEB, 0xFE                    /* jmp $ if SYS_EXIT unexpectedly returns */
   };
-  uintptr_t trampoline = USER_APP_STACK_BASE + 16u;
+  uintptr_t trampoline = USER_APP_STACK_INITIAL_BASE + 16u;
   for (size_t i = 0; i < sizeof(exit_trampoline); i++) {
     ((uint8_t *)trampoline)[i] = exit_trampoline[i];
   }
@@ -245,7 +245,7 @@ void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
                           uint32_t code_segment) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
-    if (paging_address_space_resolve_fault(error_code)) {
+    if (paging_address_space_resolve_fault(error_code, 0)) {
       return;
     }
     kprint_color("\nApplication page fault at ", COLOR_DEFAULT);
@@ -261,12 +261,15 @@ void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
 
 /* All architecturally defined CPU exceptions terminate a ring-3 app. */
 void exec_user_exception(uint32_t vector, uint32_t error_code,
-                         uint32_t instruction, uint32_t code_segment);
+                         uint32_t instruction, uint32_t code_segment,
+                         uintptr_t user_stack_pointer);
 void exec_user_exception(uint32_t vector, uint32_t error_code,
-                         uint32_t instruction, uint32_t code_segment) {
+                         uint32_t instruction, uint32_t code_segment,
+                         uintptr_t user_stack_pointer) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
-    if (vector == 14u && paging_address_space_resolve_fault(error_code)) {
+    if (vector == 14u &&
+        paging_address_space_resolve_fault(error_code, user_stack_pointer)) {
       return;
     }
     kprint_color("\nApplication exception ", COLOR_DEFAULT);
