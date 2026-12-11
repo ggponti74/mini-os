@@ -3,8 +3,22 @@ ifeq ($(OS),Windows_NT)
     SHELL := cmd.exe
     MKDIR = if not exist $(call FIX_PATH,$(1)) mkdir $(call FIX_PATH,$(1))
     RM = if exist $(call FIX_PATH,$(1)) rmdir /s /q $(call FIX_PATH,$(1))
-    WIN_CFLAGS = -fno-leading-underscore -mno-stack-arg-probe
-    WIN_LDFLAGS = -Wl,--image-base,0
+    I686_ELF_TOOLCHAIN ?= D:/Windows/i686-elf-15.2.0
+    I686_ELF_BIN := $(I686_ELF_TOOLCHAIN)/bin
+    I686_ELF_CC := $(wildcard $(I686_ELF_BIN)/i686-elf-gcc.exe)
+    I686_ELF_OBJCOPY := $(wildcard $(I686_ELF_BIN)/i686-elf-objcopy.exe)
+    ifneq ($(I686_ELF_CC),)
+        CC := $(I686_ELF_CC)
+    else
+        CC := i686-elf-gcc
+    endif
+    ifneq ($(I686_ELF_OBJCOPY),)
+        OBJCOPY := $(I686_ELF_OBJCOPY)
+    else
+        OBJCOPY := i686-elf-objcopy
+    endif
+    WIN_CFLAGS =
+    WIN_LDFLAGS =
     NASM_FMT = elf32
     FIX_PATH = $(subst /,\,$(1))
     COPY = copy /y
@@ -21,6 +35,8 @@ else
     SHELL := /bin/sh
     MKDIR = mkdir -p $(1)
     RM = rm -rf $(1)
+    CC := gcc
+    OBJCOPY := objcopy
     NASM_FMT = elf32
     FIX_PATH = $(1)
     COPY = cp
@@ -65,8 +81,6 @@ GAS_OBJS   := $(patsubst kernel/%.S,$(BUILD)/%.o,$(GAS_SRCS))
 # Combine all kernel objects
 ALL_OBJS   := $(ASM_OBJS) $(GAS_OBJS) $(C_OBJS)
 NASM := nasm
-CC := gcc
-OBJCOPY := objcopy
 CFLAGS := -m32 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector -c -O2 -Ikernel $(WIN_CFLAGS)
 
 .PHONY: all clean run run-iso iso boot kernel libsys image test newlib-smoke

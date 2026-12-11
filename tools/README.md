@@ -9,7 +9,10 @@ The cross-toolchain is installed outside the repository under
 2. Install GNU Make and NASM separately, then add their `bin` directories to
    `PATH`. The repository's `set-env.ps1` can be updated with those paths if
    you want them loaded in each PowerShell session.
-3. Run `make` to build the kernel, or `make iso` to build the test ISO.
+3. Run `make` to build the kernel, or `make iso` to build the test ISO. The
+   Makefile automatically uses `i686-elf-gcc` from
+   `D:\Windows\i686-elf-15.2.0`; set `I686_ELF_TOOLCHAIN` when the toolchain
+   is installed elsewhere.
 
 The ISO is written to `dist\mini-os.iso`. To use a toolchain extracted
 elsewhere, pass its root with `-ToolchainPath` to
