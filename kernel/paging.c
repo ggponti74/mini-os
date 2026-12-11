@@ -63,6 +63,10 @@ static uint32_t *page_table_for(uint32_t directory_index) {
  * Check every page rather than only the endpoints: a user range may cross
  * into an unmapped, supervisor-only, or read-only page in the middle.
  */
+int paging_user_access_enabled(void) {
+  return active_address_space != 0;
+}
+
 int paging_user_range_valid(uintptr_t address, size_t length, int write) {
   if (length == 0) {
     return 1;
