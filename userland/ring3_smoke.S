@@ -99,7 +99,7 @@ _start:
 
 .section .rodata
 success_message:
-    .ascii "ring3-smoke: syscall and normal return OK\n"
+    .ascii "ring3-smoke: demand-loaded text/rodata and syscall return OK\n"
 .set success_length, . - success_message
 bad_pointer_message:
     .ascii "ring3-smoke: supervisor pointer rejected OK\n"
