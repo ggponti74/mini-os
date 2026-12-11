@@ -22,7 +22,9 @@ _start:
 .normal:
     mov $4, %eax              /* SYS_WRITE */
     mov $1, %ebx              /* stdout */
-    mov $success_message, %ecx
+    call 1f
+1:  pop %ecx
+    add $(success_message - 1b), %ecx
     mov $success_length, %edx
     int $0x80
     mov $23, %eax
@@ -49,7 +51,9 @@ _start:
 
     mov $4, %eax
     mov $1, %ebx
-    mov $bad_pointer_message, %ecx
+    call 2f
+2:  pop %ecx
+    add $(bad_pointer_message - 2b), %ecx
     mov $bad_pointer_length, %edx
     int $0x80
     xor %eax, %eax
