@@ -138,7 +138,8 @@ int paging_copy_to_user(uintptr_t destination, const void *source,
 
 int paging_copy_user_string(char *destination, uintptr_t source,
                             size_t capacity) {
-  if (!destination || capacity == 0) {
+  if (!destination || capacity == 0 ||
+      capacity - 1u > UINTPTR_MAX - source) {
     return -1;
   }
 
