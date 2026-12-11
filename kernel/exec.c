@@ -106,6 +106,45 @@ static int exec_build_user_arguments(int argc, char **argv,
   return 0;
 }
 
+#define APP_IMAGE_MAGIC 0x4D4F5341u /* "ASOM" */
+typedef struct {
+  uint32_t magic;
+  uint32_t entry_offset;
+  uint32_t text_end;
+  uint32_t rodata_end;
+  uint32_t image_end;
+} app_image_header_t;
+
+static int exec_validate_image(const uint8_t *image, uint32_t file_length,
+                               uint32_t *entry_offset,
+                               uint32_t *readonly_end,
+                               uint32_t *image_end) {
+  const app_image_header_t *header = (const app_image_header_t *)image;
+  if (file_length < sizeof(*header) || header->magic != APP_IMAGE_MAGIC) {
+    /* Keep compatibility with existing hand-written legacy flat binaries. */
+    *entry_offset = 0;
+    *readonly_end = 0;
+    *image_end = file_length;
+    return 0;
+  }
+
+  if (header->entry_offset < sizeof(*header) ||
+      header->entry_offset >= header->text_end ||
+      header->text_end == 0 || (header->text_end & (PAGE_SIZE - 1u)) != 0 ||
+      header->rodata_end < header->text_end ||
+      (header->rodata_end & (PAGE_SIZE - 1u)) != 0 ||
+      header->image_end < header->rodata_end ||
+      header->image_end > USER_APP_MAX_SIZE ||
+      header->rodata_end > file_length) {
+    return -1;
+  }
+
+  *entry_offset = header->entry_offset;
+  *readonly_end = header->rodata_end;
+  *image_end = header->image_end;
+  return 1;
+}
+
 int exec_flat_binary(const char *path, int argc, char **argv) {
   vfs_node_t *file = initrd_find_file(path);
   if (!file) {
@@ -124,6 +163,16 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
     return -3;
   }
 
+  uint32_t entry_offset = 0;
+  uint32_t readonly_end = 0;
+  uint32_t image_end = 0;
+  int image_format = exec_validate_image(binary_image, file->length,
+                                         &entry_offset, &readonly_end,
+                                         &image_end);
+  if (image_format < 0) {
+    return -3;
+  }
+
   paging_address_space_t address_space = {0};
   if (paging_address_space_create(&address_space) != 0) {
     return -3;
@@ -136,11 +185,14 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
    * remain owned by the kernel's flat-binary loader.
    */
   for (uintptr_t offset = 0; offset < USER_APP_MAX_SIZE; offset += PAGE_SIZE) {
+    uint32_t flags = PAGING_PAGE_PRESENT | PAGING_PAGE_USER;
+    /* New-format text and rodata are user-readable but never user-writable. */
+    if (image_format == 0 || offset >= readonly_end) {
+      flags |= PAGING_PAGE_WRITABLE;
+    }
     if (paging_address_space_map(
             &address_space, USER_APP_LOAD_BASE + offset,
-            USER_APP_LOAD_BASE + offset,
-            PAGING_PAGE_PRESENT | PAGING_PAGE_USER |
-                PAGING_PAGE_WRITABLE) != 0) {
+            USER_APP_LOAD_BASE + offset, flags) != 0) {
       paging_address_space_destroy(&address_space);
       return -3;
     }
@@ -171,7 +223,7 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   syscall_reset_app_heap();
 
   typedef int (*binary_main_t)(int argc, char **argv);
-  binary_main_t entry = (binary_main_t)binary_image;
+  binary_main_t entry = (binary_main_t)(binary_image + entry_offset);
 
   /*
    * Ring 3 uses a private TSS entry stack for interrupts and syscalls. The
