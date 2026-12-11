@@ -97,9 +97,10 @@ page_fault_stub:
     mov eax, [esp]
     mov edx, [esp + 4]
     mov ecx, [esp + 8]
-    push ecx
-    push edx
-    push eax
+    push dword [esp + 12]   ; user ESP from privilege-transition frame
+    push ecx                 ; CS
+    push edx                 ; EIP
+    push eax                 ; error code
     call exec_user_page_fault
 .page_fault_halt:
     cli
