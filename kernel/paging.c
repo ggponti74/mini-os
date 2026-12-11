@@ -305,6 +305,9 @@ int paging_address_space_create(paging_address_space_t *space) {
 
   space->directory_frame = 0;
   space->user_table_frame = 0;
+  for (uint32_t i = 0; i < PAGING_APP_PAGE_COUNT; i++) {
+    space->app_frames[i] = 0;
+  }
 
   uintptr_t directory_frame = pmm_alloc_frame();
   if (!directory_frame) {
@@ -420,10 +423,15 @@ void paging_address_space_destroy(paging_address_space_t *space) {
     (void)paging_address_space_deactivate(space);
   }
 
-  /*
-   * The dedicated stack frames are owned by this address space. Application
-   * image/data frames remain caller-owned and are deliberately not released.
-   */
+  /* Release every application frame owned by this address space. */
+  for (uint32_t i = 0; i < PAGING_APP_PAGE_COUNT; i++) {
+    if (space->app_frames[i]) {
+      pmm_free_frame(space->app_frames[i]);
+      space->app_frames[i] = 0;
+    }
+  }
+
+  /* The dedicated stack frames are also owned and released here. */
   if (space->user_table_frame) {
     uint32_t *table = address_space_table(space);
     for (uintptr_t address = USER_APP_STACK_BASE;
@@ -541,8 +549,51 @@ int paging_address_space_unmap(paging_address_space_t *space,
   }
 
   table[index] = 0;
+  uint32_t app_index =
+      (uint32_t)((virtual_address - USER_APP_LOAD_BASE) / PAGE_SIZE);
+  if (app_index < PAGING_APP_PAGE_COUNT && space->app_frames[app_index]) {
+    pmm_free_frame(space->app_frames[app_index]);
+    space->app_frames[app_index] = 0;
+  }
   if (active_address_space == space) {
     __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
+  }
+  return 0;
+}
+
+
+int paging_address_space_allocate_page(paging_address_space_t *space,
+                                       uintptr_t virtual_address,
+                                       uint32_t flags,
+                                       uintptr_t *physical_address) {
+  if (!space || !space->directory_frame || !space->user_table_frame ||
+      virtual_address < USER_APP_LOAD_BASE ||
+      virtual_address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE ||
+      (virtual_address & (PAGE_SIZE - 1u)) != 0 ||
+      (flags & USER_REQUIRED_FLAGS) != USER_REQUIRED_FLAGS ||
+      (flags & ~PAGING_PAGE_FLAGS) != 0) {
+    return -1;
+  }
+
+  uint32_t app_index =
+      (uint32_t)((virtual_address - USER_APP_LOAD_BASE) / PAGE_SIZE);
+  if (app_index >= PAGING_APP_PAGE_COUNT || space->app_frames[app_index]) {
+    return -1;
+  }
+
+  uintptr_t frame = pmm_alloc_frame();
+  if (!frame) {
+    return -1;
+  }
+  zero_page((uint32_t *)frame);
+  if (paging_address_space_map(space, virtual_address, frame, flags) != 0) {
+    pmm_free_frame(frame);
+    return -1;
+  }
+
+  space->app_frames[app_index] = frame;
+  if (physical_address) {
+    *physical_address = frame;
   }
   return 0;
 }
