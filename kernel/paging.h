@@ -8,6 +8,7 @@
 #define PAGING_PAGE_WRITABLE 0x002u
 #define PAGING_PAGE_USER     0x004u
 #define PAGING_PAGE_FLAGS    0xFFFu
+#define PAGING_APP_PAGE_COUNT 256u
 
 /*
  * An inactive address space owns its page directory and a private page table
@@ -20,6 +21,8 @@
 typedef struct paging_address_space {
     uintptr_t directory_frame;
     uintptr_t user_table_frame;
+    /* Physical application frames indexed by virtual page; zero means absent. */
+    uintptr_t app_frames[PAGING_APP_PAGE_COUNT];
 } paging_address_space_t;
 
 /*
@@ -58,7 +61,8 @@ int paging_copy_user_string(char *destination, uintptr_t source,
 /*
  * Construct/destroy an address space. Its application and dedicated stack
  * windows start unmapped; application mappings accept only user pages.
- * Physical frames supplied to application map/unmap remain caller-owned.
+ * Explicitly supplied application frames remain caller-owned; frames created
+ * by paging_address_space_allocate_page are owned and released by destroy.
  * The dedicated stack allocator owns its frames and destroy releases them.
  *
  * The kernel identity map is retained in every directory. Only the private
@@ -78,6 +82,10 @@ void paging_address_space_destroy(paging_address_space_t *space);
  */
 int paging_address_space_create_user_stack(paging_address_space_t *space,
                                            uintptr_t *stack_top);
+int paging_address_space_allocate_page(paging_address_space_t *space,
+                                       uintptr_t virtual_address,
+                                       uint32_t flags,
+                                       uintptr_t *physical_address);
 int paging_address_space_map(paging_address_space_t *space,
                              uintptr_t virtual_address,
                              uintptr_t physical_address, uint32_t flags);
