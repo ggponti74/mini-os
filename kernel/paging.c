@@ -315,6 +315,7 @@ int paging_address_space_create(paging_address_space_t *space) {
   space->readonly_end = USER_APP_LOAD_BASE;
   space->backing_data = 0;
   space->backing_length = 0;
+  space->stack_commit_low = USER_APP_STACK_TOP;
   for (uint32_t i = 0; i < PAGING_APP_PAGE_COUNT; i++) {
     space->app_frames[i] = 0;
   }
@@ -358,7 +359,7 @@ int paging_address_space_create(paging_address_space_t *space) {
    * Clear its copied supervisor identity entries so user mode cannot access
    * those physical frames through the stack window.
    */
-  for (uintptr_t address = USER_APP_STACK_BASE;
+  for (uintptr_t address = USER_APP_STACK_GUARD_BASE;
        address < USER_APP_STACK_TOP; address += PAGE_SIZE) {
     user_table[USER_TABLE_INDEX(address)] = 0;
   }
@@ -471,11 +472,9 @@ int paging_address_space_create_user_stack(paging_address_space_t *space,
   }
 
   uint32_t *table = address_space_table(space);
-  const uintptr_t page_count = USER_APP_STACK_SIZE / PAGE_SIZE;
-
-  /* Do not replace an existing mapping or silently allocate a second stack. */
-  for (uintptr_t i = 0; i < page_count; i++) {
-    uintptr_t address = USER_APP_STACK_BASE + i * PAGE_SIZE;
+  const uintptr_t page_count = USER_APP_STACK_INITIAL_SIZE / PAGE_SIZE;
+  for (uintptr_t address = USER_APP_STACK_INITIAL_BASE;
+       address < USER_APP_STACK_TOP; address += PAGE_SIZE) {
     if (table[USER_TABLE_INDEX(address)] & PAGING_PAGE_PRESENT) {
       return -1;
     }
@@ -483,35 +482,27 @@ int paging_address_space_create_user_stack(paging_address_space_t *space,
 
   uintptr_t mapped = 0;
   for (; mapped < page_count; mapped++) {
-    uintptr_t address = USER_APP_STACK_BASE + mapped * PAGE_SIZE;
+    uintptr_t address = USER_APP_STACK_INITIAL_BASE + mapped * PAGE_SIZE;
     uintptr_t frame = pmm_alloc_frame();
-    if (!frame) {
-      break;
-    }
-
+    if (!frame) break;
     zero_page((uint32_t *)frame);
     table[USER_TABLE_INDEX(address)] =
         (uint32_t)frame | USER_REQUIRED_FLAGS | PAGING_PAGE_WRITABLE;
-    if (active_address_space == space) {
-      __asm__ volatile("invlpg (%0)" : : "r"(address) : "memory");
-    }
   }
 
   if (mapped != page_count) {
     while (mapped > 0) {
       mapped--;
-      uintptr_t address = USER_APP_STACK_BASE + mapped * PAGE_SIZE;
+      uintptr_t address = USER_APP_STACK_INITIAL_BASE + mapped * PAGE_SIZE;
       uint32_t index = USER_TABLE_INDEX(address);
       uintptr_t frame = table[index] & PAGE_ADDRESS_MASK;
       table[index] = 0;
       pmm_free_frame(frame);
-      if (active_address_space == space) {
-        __asm__ volatile("invlpg (%0)" : : "r"(address) : "memory");
-      }
     }
     return -1;
   }
 
+  space->stack_commit_low = USER_APP_STACK_INITIAL_BASE;
   *stack_top = USER_APP_STACK_TOP;
   return 0;
 }
@@ -668,17 +659,42 @@ static int address_space_resolve_app_page(paging_address_space_t *space,
   return 1;
 }
 
-int paging_address_space_resolve_fault(uint32_t error_code) {
+int paging_address_space_resolve_fault(uint32_t error_code,
+                                       uintptr_t user_stack_pointer) {
   uint32_t address;
   __asm__ volatile("mov %%cr2, %0" : "=r"(address));
-  /* Only resolve a user-mode, not-present fault in the app image/heap window. */
-  if ((error_code & 0x5u) != 0x4u || !active_address_space ||
-      address < USER_APP_LOAD_BASE ||
-      address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE) {
+  if ((error_code & 0x5u) != 0x4u || !active_address_space) return 0;
+
+  if (address >= USER_APP_LOAD_BASE &&
+      address < USER_APP_LOAD_BASE + USER_APP_MAX_SIZE) {
+    return address_space_resolve_app_page(
+        active_address_space, address, (error_code & 0x2u) != 0);
+  }
+
+  /* Grow only the adjacent page and only for a fault close below saved ESP. */
+  uintptr_t fault = (uintptr_t)address;
+  uintptr_t page = fault & ~(uintptr_t)(PAGE_SIZE - 1u);
+  if (page < USER_APP_STACK_BASE || page >= USER_APP_STACK_TOP ||
+      page + PAGE_SIZE != active_address_space->stack_commit_low ||
+      fault > user_stack_pointer ||
+      user_stack_pointer - fault > 32u) {
     return 0;
   }
-  return address_space_resolve_app_page(
-      active_address_space, address, (error_code & 0x2u) != 0);
+
+  uintptr_t frame = pmm_alloc_frame();
+  if (!frame) return 0;
+  zero_page((uint32_t *)frame);
+  uint32_t *table = address_space_table(active_address_space);
+  uint32_t index = USER_TABLE_INDEX(page);
+  if (table[index] & PAGING_PAGE_PRESENT) {
+    pmm_free_frame(frame);
+    return 0;
+  }
+  table[index] =
+      (uint32_t)frame | USER_REQUIRED_FLAGS | PAGING_PAGE_WRITABLE;
+  active_address_space->stack_commit_low = page;
+  __asm__ volatile("invlpg (%0)" : : "r"(page) : "memory");
+  return 1;
 }
 
 int paging_address_space_get_mapping(paging_address_space_t *space,
