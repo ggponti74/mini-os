@@ -11,7 +11,7 @@ extern hal_timer_irq_handler
 extern keyboard_handler
 extern syscall_dispatch
 extern exec_app_exit
-extern page_fault_handler
+extern exec_user_page_fault
 
 ; Load IDT table into CPU IDTR
 idt_load:
@@ -80,41 +80,48 @@ irq1_keyboard_stub:
     popa
     iret
 
-; Page faults push an error code. The handler is fatal until process-level
-; fault recovery exists, so the stub only needs to establish kernel data
-; segments and pass the error code to C.
+; Page faults push error, EIP, and CS. Ring-3 faults are recovered
+; by terminating the current application; kernel faults remain fatal.
 page_fault_stub:
     cli
-    mov ax, 0x10
-    mov ds, ax
-    mov es, ax
     mov eax, [esp]
+    mov edx, [esp + 4]
+    mov ecx, [esp + 8]
+    push ecx
+    push edx
     push eax
-    call page_fault_handler
+    call exec_user_page_fault
 .page_fault_halt:
     cli
     hlt
     jmp .page_fault_halt
-
 syscall_stub:
     pusha
+    push ds
+    push es
+    push fs
+    push gs
     mov ax, 0x10
     mov ds, ax
     mov es, ax
-    mov esi, esp
-    push dword [esi + 20]
-    push dword [esi + 24]
-    push dword [esi + 16]
-    push dword [esi + 28]
+    lea esi, [esp + 16]      ; address of the PUSHA register frame
+    push dword [esi + 20]    ; arg2 (EDX)
+    push dword [esi + 24]    ; arg1 (ECX)
+    push dword [esi + 16]    ; arg3 (EBX)
+    push dword [esi + 28]    ; syscall number (EAX)
     call syscall_dispatch
     add esp, 16
     cmp dword [esi + 28], SYS_EXIT
     jne .syscall_return
     push eax
-    call exec_app_exit
+    call exec_user_exit
     add esp, 4
 .syscall_return:
     mov [esi + 28], eax
+    pop gs
+    pop fs
+    pop es
+    pop ds
     popa
     iretd
 
