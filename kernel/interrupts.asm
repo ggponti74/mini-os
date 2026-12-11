@@ -22,6 +22,7 @@ idt_load:
 
 ; Fallback handler for unhandled interrupts
 isr_default_stub:
+    cld
     pusha
     push ds
     push es
@@ -186,7 +187,7 @@ exception_common:
     mov ax, 0x10
     mov ds, ax
     mov es, ax
-    lea esi, [esp + 16]      ; vector, error, EIP, CS
+    lea esi, [esp + 48]      ; vector, error, EIP, CS
     push dword [esi + 12]   ; CS
     push dword [esi + 8]    ; EIP
     push dword [esi + 4]    ; error code
