@@ -175,10 +175,9 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   }
 
   /*
-   * Map the complete application window, not just file-backed pages: flat
-   * binaries use the remaining zero-filled area for BSS and the app heap.
-   * These physical frames are the reserved USER_APP_LOAD_BASE window and
-   * remain owned by the kernel's flat-binary loader.
+   * Give this application a private physical frame for every page in its
+   * image/BSS/heap window. The staging image remains in the reserved kernel
+   * buffer until all frames have been populated and mapped.
    */
   for (uintptr_t offset = 0; offset < USER_APP_MAX_SIZE; offset += PAGE_SIZE) {
     uint32_t flags = PAGING_PAGE_PRESENT | PAGING_PAGE_USER;
@@ -186,11 +185,16 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
     if (offset >= readonly_end) {
       flags |= PAGING_PAGE_WRITABLE;
     }
-    if (paging_address_space_map(
-            &address_space, USER_APP_LOAD_BASE + offset,
-            USER_APP_LOAD_BASE + offset, flags) != 0) {
+    uintptr_t frame = 0;
+    if (paging_address_space_allocate_page(
+            &address_space, USER_APP_LOAD_BASE + offset, flags, &frame) != 0) {
       paging_address_space_destroy(&address_space);
       return -3;
+    }
+    uint8_t *destination = (uint8_t *)frame;
+    const uint8_t *source = binary_image + offset;
+    for (uintptr_t byte = 0; byte < PAGE_SIZE; byte++) {
+      destination[byte] = source[byte];
     }
   }
 
@@ -219,7 +223,8 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   syscall_reset_app_heap();
 
   typedef int (*binary_main_t)(int argc, char **argv);
-  binary_main_t entry = (binary_main_t)(binary_image + entry_offset);
+  binary_main_t entry =
+      (binary_main_t)(USER_APP_LOAD_BASE + entry_offset);
 
   /*
    * Ring 3 uses a private TSS entry stack for interrupts and syscalls. The
