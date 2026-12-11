@@ -32,6 +32,9 @@ static paging_address_space_t *active_address_space;
 #define USER_TABLE_INDEX(address) (((uint32_t)(address) >> 12) & 0x3FFu)
 #define USER_REQUIRED_FLAGS (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)
 
+static int address_space_resolve_app_page(paging_address_space_t *space,
+                                          uintptr_t address, int write);
+
 static void copy_page(uint32_t *destination, const uint32_t *source) {
   for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; i++) {
     destination[i] = source[i];
