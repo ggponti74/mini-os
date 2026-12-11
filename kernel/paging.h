@@ -21,6 +21,7 @@
 typedef struct paging_address_space {
     uintptr_t directory_frame;
     uintptr_t user_table_frame;
+    uintptr_t readonly_end;
     /* Physical application frames indexed by virtual page; zero means absent. */
     uintptr_t app_frames[PAGING_APP_PAGE_COUNT];
 } paging_address_space_t;
@@ -82,6 +83,9 @@ void paging_address_space_destroy(paging_address_space_t *space);
  */
 int paging_address_space_create_user_stack(paging_address_space_t *space,
                                            uintptr_t *stack_top);
+int paging_address_space_set_readonly_end(paging_address_space_t *space,
+                                          uintptr_t readonly_end);
+int paging_address_space_resolve_fault(uint32_t error_code);
 int paging_address_space_allocate_page(paging_address_space_t *space,
                                        uintptr_t virtual_address,
                                        uint32_t flags,
