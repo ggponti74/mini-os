@@ -6,7 +6,7 @@ Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "alias move=mv
 Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "alias del=rm"
 Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "sound on"
 Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "set os=mini-os 1.0"
-Copy-Item -Path "bin\demo" -Destination "initrd_root\demo"
+Copy-Item -Path "build\demo" -Destination "initrd_root\demo"
 Copy-Item -Path "music.cfg" -Destination "initrd_root\ringtone"
 Copy-Item -Path "build\edit" -Destination "initrd_root\edit"
 Copy-Item -Path "build\ring3-smoke" -Destination "initrd_root\ring3-smoke"
