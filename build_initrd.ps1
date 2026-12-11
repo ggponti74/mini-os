@@ -9,6 +9,7 @@ Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "set os=mini-o
 Copy-Item -Path "bin\demo" -Destination "initrd_root\demo"
 Copy-Item -Path "music.cfg" -Destination "initrd_root\ringtone"
 Copy-Item -Path "build\edit" -Destination "initrd_root\edit"
+Copy-Item -Path "build\ring3-smoke" -Destination "initrd_root\ring3-smoke"
 if (Test-Path "build\newlib-smoke") {
     Copy-Item -Path "build\newlib-smoke" -Destination "initrd_root\newlib-smoke"
 }
