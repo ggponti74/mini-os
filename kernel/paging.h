@@ -47,6 +47,7 @@ int paging_is_enabled(void);
  * present user pages; destination ranges additionally require writable pages.
  * Copy routines return 0 on success and -1 for an invalid user range.
  */
+int paging_user_access_enabled(void);
 int paging_user_range_valid(uintptr_t address, size_t length, int write);
 int paging_copy_from_user(void *destination, uintptr_t source, size_t length);
 int paging_copy_to_user(uintptr_t destination, const void *source,
