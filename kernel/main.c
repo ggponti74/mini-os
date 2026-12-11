@@ -73,9 +73,9 @@ void kernel_main(void) {
   pmm_reserve_range(KERNEL_STACK_BASE,
                     KERNEL_STACK_TOP - KERNEL_STACK_BASE);
   pmm_reserve_range(INITRD_FILE_STORAGE_BASE, INITRD_MAX_FILE_SIZE);
-  pmm_reserve_range(USER_APP_LOAD_BASE, USER_APP_MAX_SIZE);
-  /* Keep identity-mapped kernel metadata out of the private user stack VA. */
-  pmm_reserve_range(USER_APP_STACK_BASE, USER_APP_STACK_SIZE);
+  /* The private 4-8 MiB user page table shadows this physical range. */
+  pmm_reserve_range(USER_APP_LOAD_BASE,
+                    USER_APP_STACK_TOP - USER_APP_LOAD_BASE);
 
   kprint_color("Initializing paging...\n", COLOR_DEFAULT);
   if (paging_init(MINI_OS_RAM_SIZE) != 0) {

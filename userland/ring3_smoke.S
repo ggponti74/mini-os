@@ -20,6 +20,8 @@ _start:
     je .bad_pointer_probe
     cmpb $'w', (%edx)
     je .write_protect_probe
+    cmpb $'d', (%edx)
+    je .demand_probe
 
 .normal:
     mov $4, %eax              /* SYS_WRITE */
@@ -45,6 +47,27 @@ _start:
     add $(_start - 3b), %edi
     movb $0x90, (%edi)
     mov $92, %eax              /* Reaching here means text was writable. */
+    ret
+
+.demand_probe:
+    /* Touch a previously unmapped BSS/heap page: it must start zeroed. */
+    mov $0x004F0000, %edi
+    cmpb $0, (%edi)
+    jne .demand_failed
+    movb $0x5A, (%edi)
+    cmpb $0x5A, (%edi)
+    jne .demand_failed
+    mov $4, %eax
+    mov $1, %ebx
+    call 4f
+4:  pop %ecx
+    add $(demand_message - 4b), %ecx
+    mov $demand_length, %edx
+    int $0x80
+    xor %eax, %eax
+    ret
+.demand_failed:
+    mov $93, %eax
     ret
 
 .fault_probe:
@@ -81,5 +104,8 @@ success_message:
 bad_pointer_message:
     .ascii "ring3-smoke: supervisor pointer rejected OK\n"
 .set bad_pointer_length, . - bad_pointer_message
+demand_message:
+    .ascii "ring3-smoke: demand-zero page allocation OK\n"
+.set demand_length, . - demand_message
 
 .section .note.GNU-stack,"",@progbits

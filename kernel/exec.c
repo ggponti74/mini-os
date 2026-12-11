@@ -174,14 +174,19 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
     return -3;
   }
 
-  /*
-   * Give this application a private physical frame for every page in its
-   * image/BSS/heap window. The staging image remains in the reserved kernel
-   * buffer until all frames have been populated and mapped.
-   */
-  for (uintptr_t offset = 0; offset < USER_APP_MAX_SIZE; offset += PAGE_SIZE) {
+  /* Set the protection boundary before any demand-faulted page is mapped. */
+  if (paging_address_space_set_readonly_end(
+          &address_space, USER_APP_LOAD_BASE + readonly_end) != 0) {
+    paging_address_space_destroy(&address_space);
+    return -3;
+  }
+
+  /* Load only file-backed pages. BSS and heap pages are zeroed on demand. */
+  uintptr_t file_pages =
+      ((uintptr_t)file->length + PAGE_SIZE - 1u) / PAGE_SIZE;
+  for (uintptr_t page = 0; page < file_pages; page++) {
+    uintptr_t offset = page * PAGE_SIZE;
     uint32_t flags = PAGING_PAGE_PRESENT | PAGING_PAGE_USER;
-    /* New-format text and rodata are user-readable but never user-writable. */
     if (offset >= readonly_end) {
       flags |= PAGING_PAGE_WRITABLE;
     }
@@ -192,8 +197,10 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
       return -3;
     }
     uint8_t *destination = (uint8_t *)frame;
+    uintptr_t remaining = (uintptr_t)file->length - offset;
+    uintptr_t bytes = remaining < PAGE_SIZE ? remaining : PAGE_SIZE;
     const uint8_t *source = binary_image + offset;
-    for (uintptr_t byte = 0; byte < PAGE_SIZE; byte++) {
+    for (uintptr_t byte = 0; byte < bytes; byte++) {
       destination[byte] = source[byte];
     }
   }
@@ -261,6 +268,9 @@ void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
                           uint32_t code_segment) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
+    if (paging_address_space_resolve_fault(error_code)) {
+      return;
+    }
     kprint_color("\nApplication page fault at ", COLOR_DEFAULT);
     print_hex32(instruction);
     kprint_color(" (error ", COLOR_DEFAULT);
@@ -274,12 +284,14 @@ void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
 
 /* All architecturally defined CPU exceptions terminate a ring-3 app. */
 void exec_user_exception(uint32_t vector, uint32_t error_code,
-                         uint32_t instruction, uint32_t code_segment)
-    __attribute__((noreturn));
+                         uint32_t instruction, uint32_t code_segment);
 void exec_user_exception(uint32_t vector, uint32_t error_code,
                          uint32_t instruction, uint32_t code_segment) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
+    if (vector == 14u && paging_address_space_resolve_fault(error_code)) {
+      return;
+    }
     kprint_color("\nApplication exception ", COLOR_DEFAULT);
     print_hex32(vector);
     kprint_color(" at ", COLOR_DEFAULT);
