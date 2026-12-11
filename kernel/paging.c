@@ -261,10 +261,17 @@ int paging_address_space_activate(paging_address_space_t *space) {
     return -1;
   }
 
-  active_address_space = space;
-  current_page_directory = directory;
+  uint32_t interrupt_flags;
+  __asm__ volatile("pushfl; popl %0; cli"
+                   : "=r"(interrupt_flags) : : "memory");
+
   uint32_t directory_physical = (uint32_t)space->directory_frame;
   __asm__ volatile("mov %0, %%cr3" : : "r"(directory_physical) : "memory");
+  current_page_directory = directory;
+  active_address_space = space;
+
+  __asm__ volatile("pushl %0; popfl"
+                   : : "r"(interrupt_flags) : "memory", "cc");
   return 0;
 }
 
@@ -274,10 +281,17 @@ int paging_address_space_deactivate(paging_address_space_t *space) {
     return -1;
   }
 
-  current_page_directory = page_directory;
-  active_address_space = 0;
+  uint32_t interrupt_flags;
+  __asm__ volatile("pushfl; popl %0; cli"
+                   : "=r"(interrupt_flags) : : "memory");
+
   uint32_t directory_physical = (uint32_t)kernel_page_directory_physical;
   __asm__ volatile("mov %0, %%cr3" : : "r"(directory_physical) : "memory");
+  current_page_directory = page_directory;
+  active_address_space = 0;
+
+  __asm__ volatile("pushl %0; popfl"
+                   : : "r"(interrupt_flags) : "memory", "cc");
   return 0;
 }
 
