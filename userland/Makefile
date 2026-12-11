@@ -14,7 +14,7 @@ ifeq ($(OS),Windows_NT)
     MKDIR_P = if not exist $(call FIX_PATH,$(1)) mkdir $(call FIX_PATH,$(1))
     WIN_CFLAGS = -fno-leading-underscore -mno-stack-arg-probe
     WIN_LDFLAGS = -Wl,--image-base,0
-    CLEAN_FILES = -del /q $(call FIX_PATH,$(OBJS) $(TARGET) $(EDITOR_OBJS) $(EDIT_BIN) $(EDITOR_OBJ_DIR)\edit.elf $(NEWLIB_SMOKE_BIN) $(NEWLIB_SMOKE_ELF)) >nul 2>&1
+    CLEAN_FILES = -del /q $(call FIX_PATH,$(OBJS) $(TARGET) $(EDITOR_OBJS) $(EDIT_BIN) $(EDITOR_OBJ_DIR)\edit.elf $(NEWLIB_SMOKE_BIN) $(NEWLIB_SMOKE_ELF) $(RING3_SMOKE_BIN) $(RING3_SMOKE_OBJ) $(EDITOR_OBJ_DIR)/ring3-smoke.elf) >nul 2>&1
     CFLAGS := -m32 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -fPIC -fno-stack-protector \
 	-fno-builtin -I../kernel -O2 $(WIN_CFLAGS)
 else
@@ -29,6 +29,8 @@ SRCS := libsys/stubs.c libsys/apps/editor.c
 OBJS := $(SRCS:.c=.o)
 TARGET := libsys/libsys.a
 EDIT_BIN := ../build/edit
+RING3_SMOKE_BIN := ../build/ring3-smoke
+RING3_SMOKE_OBJ := $(EDITOR_OBJ_DIR)/ring3_smoke.o
 EDITOR_OBJ_DIR := ../build/userland
 EDITOR_OBJS := $(EDITOR_OBJ_DIR)/editor_start.o \
 	$(EDITOR_OBJ_DIR)/editor_entry.o $(EDITOR_OBJ_DIR)/editor.o \
@@ -36,7 +38,7 @@ EDITOR_OBJS := $(EDITOR_OBJ_DIR)/editor_start.o \
 
 $(EDITOR_OBJS): Makefile
 
-.PHONY: all clean edit newlib-smoke
+.PHONY: all clean edit ring3-smoke newlib-smoke
 
 all: $(TARGET) edit
 
@@ -48,6 +50,19 @@ $(TARGET): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
 edit: $(EDIT_BIN)
+
+ring3-smoke: $(RING3_SMOKE_BIN)
+
+$(RING3_SMOKE_OBJ): ring3_smoke.S | $(EDITOR_OBJ_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(RING3_SMOKE_BIN): $(RING3_SMOKE_OBJ) flat.ld | ../build
+ifeq ($(OS),Windows_NT)
+	$(CC) -m32 -nostdlib $(WIN_LDFLAGS) -Wl,--defsym=_GLOBAL_OFFSET_TABLE_=0 -Wl,-T,flat.ld -o $(EDITOR_OBJ_DIR)/ring3-smoke.elf $(RING3_SMOKE_OBJ)
+	$(OBJCOPY) -O binary $(EDITOR_OBJ_DIR)/ring3-smoke.elf $@
+else
+	$(LD) -m elf_i386 --defsym=_GLOBAL_OFFSET_TABLE_=0 -T flat.ld --oformat binary -o $@ $(RING3_SMOKE_OBJ)
+endif
 
 newlib-smoke: $(NEWLIB_SMOKE_BIN)
 
