@@ -420,15 +420,17 @@ static int32_t syscall_positional_vector_io(uint32_t operation, int fd,
   uint32_t syscall_number = operation == SYS_PREADV ? SYS_PREAD : SYS_PWRITE;
   for (int i = 0; i < vector_count; i++) {
     if (vectors[i].length == 0) continue;
-    syscall_positional_io_t request;
-    request.offset = offset + transferred;
-    request.count = vectors[i].length;
-    int32_t result = syscall_dispatch(syscall_number, (uint32_t)fd,
-                                      (uint32_t)vectors[i].base,
-                                      (uint32_t)&request);
-    if (result < 0) return transferred > 0 ? transferred : result;
-    transferred += result;
-    if ((uint32_t)result < vectors[i].length) break;
+    uint32_t position = (uint32_t)(offset + transferred);
+    uint32_t result;
+    if (operation == SYS_PREADV) {
+      result = vfs_read(file->node, position, vectors[i].length,
+                        (uint8_t *)vectors[i].base);
+    } else {
+      result = vfs_write(file->node, position, vectors[i].length,
+                         (const uint8_t *)vectors[i].base);
+    }
+    transferred += (int32_t)result;
+    if (result < vectors[i].length) break;
   }
   return transferred;
 }
