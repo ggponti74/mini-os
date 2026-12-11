@@ -18,6 +18,8 @@ _start:
     je .fault_probe
     cmpb $'b', (%edx)
     je .bad_pointer_probe
+    cmpb $'w', (%edx)
+    je .write_protect_probe
 
 .normal:
     mov $4, %eax              /* SYS_WRITE */
@@ -34,6 +36,15 @@ _start:
     /* The TSS I/O bitmap must deny this instruction at CPL3. */
     inb $0x80, %al
     mov $90, %eax              /* Reaching here means protection failed. */
+    ret
+
+.write_protect_probe:
+    /* The loader maps this text page user-readable but not user-writable. */
+    call 3f
+3:  pop %edi
+    add $(_start - 3b), %edi
+    movb $0x90, (%edi)
+    mov $92, %eax              /* Reaching here means text was writable. */
     ret
 
 .fault_probe:
