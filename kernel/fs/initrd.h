@@ -33,6 +33,9 @@ typedef struct {
 } __attribute__((packed)) tar_header_t;
 
 vfs_node_t *initrd_find_file(const char *filename);
+int initrd_exec_acquire(vfs_node_t *node, const uint8_t **data,
+                        uint32_t *length);
+void initrd_exec_release(vfs_node_t *node);
 vfs_node_t *initrd_init(void);
 
 void initrd_cat_file(const char *filename);
