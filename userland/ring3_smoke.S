@@ -27,7 +27,7 @@ _start:
     add $(success_message - 1b), %ecx
     mov $success_length, %edx
     int $0x80
-    mov $23, %eax
+    xor %eax, %eax
     ret
 
 .io_probe:
