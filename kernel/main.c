@@ -37,7 +37,7 @@ void kernel_main(void) {
 
   display_init();
 
-  kprint_color("Initializing GDT and TSS...\\n", COLOR_DEFAULT);
+  kprint_color("Initializing GDT and TSS...\n", COLOR_DEFAULT);
   gdt_init();
 
   clear_screen();
