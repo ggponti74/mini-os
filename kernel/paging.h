@@ -1,6 +1,7 @@
 #ifndef PAGING_H
 #define PAGING_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define PAGING_PAGE_PRESENT  0x001u
@@ -39,6 +40,19 @@ int paging_unmap_page(uintptr_t virtual_address);
 int paging_get_mapping(uintptr_t virtual_address, uintptr_t *physical_address,
                        uint32_t *flags);
 int paging_is_enabled(void);
+
+/*
+ * Validate and copy application memory in the currently active address space.
+ * A zero-length range is valid. Non-empty ranges must consist entirely of
+ * present user pages; destination ranges additionally require writable pages.
+ * Copy routines return 0 on success and -1 for an invalid user range.
+ */
+int paging_user_range_valid(uintptr_t address, size_t length, int write);
+int paging_copy_from_user(void *destination, uintptr_t source, size_t length);
+int paging_copy_to_user(uintptr_t destination, const void *source,
+                        size_t length);
+int paging_copy_user_string(char *destination, uintptr_t source,
+                            size_t capacity);
 
 /*
  * Construct/destroy an inactive address space. The application window starts

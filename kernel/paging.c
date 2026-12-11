@@ -59,6 +59,104 @@ static uint32_t *page_table_for(uint32_t directory_index) {
   return (uint32_t *)(uintptr_t)(entry & PAGE_ADDRESS_MASK);
 }
 
+/*
+ * Check every page rather than only the endpoints: a user range may cross
+ * into an unmapped, supervisor-only, or read-only page in the middle.
+ */
+int paging_user_range_valid(uintptr_t address, size_t length, int write) {
+  if (length == 0) {
+    return 1;
+  }
+  if (!paging_active || !current_page_directory ||
+      address == 0 || length - 1u > UINTPTR_MAX - address) {
+    return 0;
+  }
+
+  uintptr_t last = address + length - 1u;
+  uintptr_t page = address & ~(uintptr_t)(PAGE_SIZE - 1u);
+  uintptr_t last_page = last & ~(uintptr_t)(PAGE_SIZE - 1u);
+
+  for (;;) {
+    uint32_t directory_index = (uint32_t)(page >> 22) & 0x3FFu;
+    uint32_t table_index = (uint32_t)(page >> 12) & 0x3FFu;
+    uint32_t directory_entry = current_page_directory[directory_index];
+    if ((directory_entry & (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)) !=
+        (PAGING_PAGE_PRESENT | PAGING_PAGE_USER) ||
+        (write && !(directory_entry & PAGING_PAGE_WRITABLE))) {
+      return 0;
+    }
+
+    uint32_t *table =
+        (uint32_t *)(uintptr_t)(directory_entry & PAGE_ADDRESS_MASK);
+    uint32_t page_entry = table[table_index];
+    if ((page_entry & (PAGING_PAGE_PRESENT | PAGING_PAGE_USER)) !=
+        (PAGING_PAGE_PRESENT | PAGING_PAGE_USER) ||
+        (write && !(page_entry & PAGING_PAGE_WRITABLE))) {
+      return 0;
+    }
+
+    if (page == last_page) {
+      break;
+    }
+    page += PAGE_SIZE;
+  }
+  return 1;
+}
+
+int paging_copy_from_user(void *destination, uintptr_t source, size_t length) {
+  if (length == 0) {
+    return 0;
+  }
+  if (!destination || !paging_user_range_valid(source, length, 0)) {
+    return -1;
+  }
+
+  uint8_t *out = (uint8_t *)destination;
+  const volatile uint8_t *in = (const volatile uint8_t *)source;
+  for (size_t i = 0; i < length; i++) {
+    out[i] = in[i];
+  }
+  return 0;
+}
+
+int paging_copy_to_user(uintptr_t destination, const void *source,
+                        size_t length) {
+  if (length == 0) {
+    return 0;
+  }
+  if (!source || !paging_user_range_valid(destination, length, 1)) {
+    return -1;
+  }
+
+  volatile uint8_t *out = (volatile uint8_t *)destination;
+  const uint8_t *in = (const uint8_t *)source;
+  for (size_t i = 0; i < length; i++) {
+    out[i] = in[i];
+  }
+  return 0;
+}
+
+int paging_copy_user_string(char *destination, uintptr_t source,
+                            size_t capacity) {
+  if (!destination || capacity == 0 ||
+      capacity - 1u > UINTPTR_MAX - source) {
+    return -1;
+  }
+
+  for (size_t i = 0; i < capacity; i++) {
+    if (!paging_user_range_valid(source + i, 1, 0)) {
+      return -1;
+    }
+    char value = *(const volatile char *)(source + i);
+    destination[i] = value;
+    if (value == '\0') {
+      return 0;
+    }
+  }
+  destination[capacity - 1u] = '\0';
+  return -1;
+}
+
 int paging_map_page(uintptr_t virtual_address, uintptr_t physical_address,
                     uint32_t flags) {
   if ((virtual_address & (PAGE_SIZE - 1u)) != 0 ||
