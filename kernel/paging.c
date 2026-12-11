@@ -567,6 +567,7 @@ int paging_address_space_allocate_page(paging_address_space_t *space,
                                        uint32_t flags,
                                        uintptr_t *physical_address) {
   if (!space || !space->directory_frame || !space->user_table_frame ||
+      active_address_space == space ||
       virtual_address < USER_APP_LOAD_BASE ||
       virtual_address >= USER_APP_LOAD_BASE + USER_APP_MAX_SIZE ||
       (virtual_address & (PAGE_SIZE - 1u)) != 0 ||
