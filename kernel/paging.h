@@ -10,9 +10,9 @@
 #define PAGING_PAGE_FLAGS    0xFFFu
 
 /*
- * An inactive address space owns its page directory and one private page
- * table covering USER_APP_LOAD_BASE..USER_APP_LOAD_BASE+USER_APP_MAX_SIZE.
- * Kernel page tables are shared and remain supervisor-only.
+ * An inactive address space owns its page directory and a private page table
+ * for the 4-8 MiB window. Application and dedicated stack mappings are
+ * user-accessible; all other copied identity mappings remain supervisor-only.
  *
  * Initialize instances to {0}; the structure is caller-owned and can live
  * in a process descriptor without requiring a heap allocation here.
@@ -56,13 +56,14 @@ int paging_copy_user_string(char *destination, uintptr_t source,
                             size_t capacity);
 
 /*
- * Construct/destroy an inactive address space. The application window starts
- * unmapped and accepts only user-accessible mappings. Mapped physical frames
- * remain caller-owned and are not freed by destroy/unmap.
+ * Construct/destroy an address space. Its application and dedicated stack
+ * windows start unmapped; application mappings accept only user pages.
+ * Physical frames supplied to application map/unmap remain caller-owned.
+ * The dedicated stack allocator owns its frames and destroy releases them.
  *
- * The kernel identity map is retained in every directory. The private
- * application window replaces only its own 4-5 MiB virtual range, so kernel
- * code, data, heap, and stack remain mapped while an address space is active.
+ * The kernel identity map is retained in every directory. Only the private
+ * 4-8 MiB page table is copied, keeping kernel identity mappings supervisor-
+ * only while allowing isolated application and stack pages.
  */
 int paging_address_space_create(paging_address_space_t *space);
 /* Activate one address space, or restore the kernel page directory. */
@@ -70,7 +71,11 @@ int paging_address_space_activate(paging_address_space_t *space);
 int paging_address_space_deactivate(paging_address_space_t *space);
 int paging_address_space_is_active(const paging_address_space_t *space);
 void paging_address_space_destroy(paging_address_space_t *space);
-/* Allocate and map a zeroed, private user stack; returns its initial ESP. */
+/*
+ * Allocate and map the zeroed 64 KiB user stack in the reserved high window.
+ * Returns its initial ESP (the exclusive upper bound) through stack_top.
+ * Stack frames are owned by the address space and released by destroy.
+ */
 int paging_address_space_create_user_stack(paging_address_space_t *space,
                                            uintptr_t *stack_top);
 int paging_address_space_map(paging_address_space_t *space,
