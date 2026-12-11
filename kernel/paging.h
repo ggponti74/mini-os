@@ -70,6 +70,9 @@ int paging_address_space_activate(paging_address_space_t *space);
 int paging_address_space_deactivate(paging_address_space_t *space);
 int paging_address_space_is_active(const paging_address_space_t *space);
 void paging_address_space_destroy(paging_address_space_t *space);
+/* Allocate and map a zeroed, private user stack; returns its initial ESP. */
+int paging_address_space_create_user_stack(paging_address_space_t *space,
+                                           uintptr_t *stack_top);
 int paging_address_space_map(paging_address_space_t *space,
                              uintptr_t virtual_address,
                              uintptr_t physical_address, uint32_t flags);
