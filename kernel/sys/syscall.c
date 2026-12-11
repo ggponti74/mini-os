@@ -9,6 +9,7 @@
 #include "../rtc.h"
 #include "../memory.h"
 #include "../memory_layout.h"
+#include "../paging.h"
 #include "../shell.h"
 #include "../errno.h"
 #include "syscall.h"
@@ -471,8 +472,133 @@ static int32_t read_stdin(uint8_t *buffer, uint32_t count) {
   return (int32_t)bytes;
 }
 
+
+/*
+ * Validate the complete pointer graph for a syscall before the dispatcher
+ * dereferences any application-controlled address. This kernel is currently
+ * single-CPU and does not schedule another address space during a syscall.
+ */
+static int syscall_user_string_valid(uintptr_t address) {
+  if (address == 0) return 1; /* Preserve each syscall's existing null policy. */
+  char temporary[SYSCALL_PATH_LENGTH];
+  return paging_copy_user_string(temporary, address, sizeof(temporary)) == 0;
+}
+
+static int syscall_user_range(uintptr_t address, uint32_t length, int write) {
+  return paging_user_range_valid(address, length, write);
+}
+
+static int syscall_validate_iovecs(uintptr_t address, uint32_t count,
+                                   int buffer_write) {
+  if (count > SYSCALL_IOV_MAX) return 1; /* Let the syscall return -EINVAL. */
+  if (!syscall_user_range(address, count * sizeof(syscall_iovec_t), 0))
+    return 0;
+  const syscall_iovec_t *vectors = (const syscall_iovec_t *)address;
+  for (uint32_t i = 0; i < count; i++) {
+    if (!syscall_user_range((uintptr_t)vectors[i].base, vectors[i].length,
+                            buffer_write)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int syscall_validate_user_args(uint32_t number, uint32_t a1,
+                                      uint32_t a2, uint32_t a3) {
+  if (!paging_user_access_enabled()) return 1;
+
+  switch (number) {
+  case SYS_OPEN:
+    return syscall_user_string_valid(a1);
+  case SYS_OPENAT:
+    return syscall_user_string_valid(a2) &&
+           syscall_user_range(a3, sizeof(syscall_openat_request_t), 0);
+  case SYS_READ:
+    return syscall_user_range(a2, a3, 1);
+  case SYS_WRITE:
+    return syscall_user_range(a2, a3, 0);
+  case SYS_PREAD:
+  case SYS_PWRITE: {
+    if (!syscall_user_range(a3, sizeof(syscall_positional_io_t), 0))
+      return 0;
+    const syscall_positional_io_t *request =
+        (const syscall_positional_io_t *)a3;
+    return syscall_user_range(a2, request->count, number == SYS_PREAD);
+  }
+  case SYS_READDIR:
+    return syscall_user_range(a3, sizeof(vfs_dirent_t), 1);
+  case SYS_FSTAT:
+    return syscall_user_range(a2, sizeof(struct stat), 1);
+  case SYS_STAT:
+    return syscall_user_string_valid(a1) &&
+           syscall_user_range(a2, sizeof(struct stat), 1);
+  case SYS_UNLINKAT:
+  case SYS_MKDIRAT:
+    return syscall_user_string_valid(a2);
+  case SYS_RENAMEAT: {
+    if (!syscall_user_string_valid(a2) ||
+        !syscall_user_range(a3, sizeof(syscall_renameat_request_t), 0))
+      return 0;
+    const syscall_renameat_request_t *request =
+        (const syscall_renameat_request_t *)a3;
+    return syscall_user_string_valid((uintptr_t)request->newpath);
+  }
+  case SYS_FSTATAT: {
+    if (!syscall_user_string_valid(a2) ||
+        !syscall_user_range(a3, sizeof(syscall_fstatat_request_t), 0))
+      return 0;
+    const syscall_fstatat_request_t *request =
+        (const syscall_fstatat_request_t *)a3;
+    return syscall_user_range((uintptr_t)request->status, sizeof(struct stat),
+                              1);
+  }
+  case SYS_FACCESSAT:
+  case SYS_FCHMODAT:
+    return syscall_user_string_valid(a2) &&
+           syscall_user_range(a3, sizeof(syscall_at_mode_flags_t), 0);
+  case SYS_READV:
+    return syscall_validate_iovecs(a2, a3, 1);
+  case SYS_WRITEV:
+    return syscall_validate_iovecs(a2, a3, 0);
+  case SYS_PREADV:
+  case SYS_PWRITEV: {
+    if (!syscall_user_range(a3,
+                            sizeof(syscall_positional_iovec_request_t), 0))
+      return 0;
+    const syscall_positional_iovec_request_t *request =
+        (const syscall_positional_iovec_request_t *)a3;
+    return syscall_validate_iovecs(a2, request->vector_count,
+                                   number == SYS_PREADV);
+  }
+  case SYS_MKDIR:
+  case SYS_RMDIR:
+  case SYS_UNLINK:
+  case SYS_ACCESS:
+  case SYS_CHMOD:
+  case SYS_CHDIR:
+    return syscall_user_string_valid(a1);
+  case SYS_RENAME:
+    return syscall_user_string_valid(a1) && syscall_user_string_valid(a2);
+  case SYS_GETCWD:
+    return syscall_user_range(a1, a2, 1);
+  case SYS_CLOCK_GETTIME:
+    return syscall_user_range(a2, sizeof(syscall_timespec_t), 1);
+  case SYS_NANOSLEEP:
+    return syscall_user_range(a1, sizeof(syscall_timespec_t), 0) &&
+           (a2 == 0 ||
+            syscall_user_range(a2, sizeof(syscall_timespec_t), 1));
+  case SYS_GETTIMEOFDAY:
+    return syscall_user_range(a1, sizeof(syscall_timeval_t), 1);
+  default:
+    return 1;
+  }
+}
+
 int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
                          uint32_t arg3) {
+  if (!syscall_validate_user_args(number, arg1, arg2, arg3)) {
+    return -EFAULT;
+  }
   if (number == SYS_SBRK) {
     void *result = ksbrk((int32_t)arg1);
     return result == (void *)-1 ? -ENOMEM : (int32_t)result;
