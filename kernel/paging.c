@@ -549,14 +549,15 @@ int paging_address_space_unmap(paging_address_space_t *space,
   }
 
   table[index] = 0;
+  if (active_address_space == space) {
+    __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
+  }
+
   uint32_t app_index =
       (uint32_t)((virtual_address - USER_APP_LOAD_BASE) / PAGE_SIZE);
   if (app_index < PAGING_APP_PAGE_COUNT && space->app_frames[app_index]) {
     pmm_free_frame(space->app_frames[app_index]);
     space->app_frames[app_index] = 0;
-  }
-  if (active_address_space == space) {
-    __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
   }
   return 0;
 }
