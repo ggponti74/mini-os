@@ -671,7 +671,7 @@ int paging_address_space_resolve_fault(uint32_t error_code,
         active_address_space, address, (error_code & 0x2u) != 0);
   }
 
-  /* Grow only the adjacent page and only for a fault close below saved ESP. */
+  /* Grow only the adjacent page and only for a fault within 32 bytes of ESP. */
   uintptr_t fault = (uintptr_t)address;
   uintptr_t page = fault & ~(uintptr_t)(PAGE_SIZE - 1u);
   if (page < USER_APP_STACK_BASE || page >= USER_APP_STACK_TOP ||
