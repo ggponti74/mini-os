@@ -44,6 +44,11 @@ exec_app_exit:
     jz .return_status
 
     mov dword [app_exit_stack], 0
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
     mov esp, edx
     pop edi
     pop esi
