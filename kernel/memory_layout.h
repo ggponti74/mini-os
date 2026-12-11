@@ -12,4 +12,9 @@
 #define USER_APP_MAX_SIZE 0x00100000u
 #define USER_APP_HEAP_LIMIT (USER_APP_LOAD_BASE + USER_APP_MAX_SIZE)
 
+/* A private, 64 KiB user stack at the top of the 4-8 MiB page-table window. */
+#define USER_APP_STACK_BASE 0x007F0000u
+#define USER_APP_STACK_SIZE 0x00010000u
+#define USER_APP_STACK_TOP (USER_APP_STACK_BASE + USER_APP_STACK_SIZE)
+
 #endif
