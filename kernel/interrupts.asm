@@ -210,9 +210,14 @@ exception_common:
     push dword [esi + 4]    ; error code
     push dword [esi]        ; vector
     call exec_user_exception
-.exception_halt:
-    cli
-    hlt
-    jmp .exception_halt
+    ; A resolved user page fault returns here and retries the faulting op.
+    mov esp, ebp
+    pop gs
+    pop fs
+    pop es
+    pop ds
+    popa
+    add esp, 8              ; discard vector and error code
+    iretd
 
 section .note.GNU-stack noalloc noexec nowrite progbits
