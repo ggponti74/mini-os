@@ -22,6 +22,10 @@ _start:
     je .write_protect_probe
     cmpb $'d', (%edx)
     je .demand_probe
+    cmpb $'s', (%edx)
+    je .stack_probe
+    cmpb $'g', (%edx)
+    je .stack_guard_probe
 
 .normal:
     mov $4, %eax              /* SYS_WRITE */
@@ -37,7 +41,7 @@ _start:
 .io_probe:
     /* The TSS I/O bitmap must deny this instruction at CPL3. */
     inb $0x80, %al
-    mov $90, %eax              /* Reaching here means protection failed. */
+    mov $90, %eax
     ret
 
 .write_protect_probe:
@@ -46,7 +50,7 @@ _start:
 3:  pop %edi
     add $(_start - 3b), %edi
     movb $0x90, (%edi)
-    mov $92, %eax              /* Reaching here means text was writable. */
+    mov $92, %eax
     ret
 
 .demand_probe:
@@ -68,6 +72,32 @@ _start:
     ret
 .demand_failed:
     mov $93, %eax
+    ret
+
+.stack_probe:
+    /* Walk down 20 pages, touching each one to exercise bounded growth. */
+    mov %esp, %edi
+    mov $20, %ecx
+.stack_probe_loop:
+    sub $4096, %esp
+    movb $0xA5, (%esp)
+    loop .stack_probe_loop
+    mov %edi, %esp
+    mov $4, %eax
+    mov $1, %ebx
+    call 5f
+5:  pop %ecx
+    add $(stack_message - 5b), %ecx
+    mov $stack_length, %edx
+    int $0x80
+    xor %eax, %eax
+    ret
+
+.stack_guard_probe:
+    /* The page below the stack limit is a guard and must fault. */
+    mov $0x007BF000, %esp
+    movb $0x5A, (%esp)
+    mov $94, %eax
     ret
 
 .fault_probe:
@@ -107,5 +137,8 @@ bad_pointer_message:
 demand_message:
     .ascii "ring3-smoke: demand-zero page allocation OK\n"
 .set demand_length, . - demand_message
+stack_message:
+    .ascii "ring3-smoke: bounded user stack growth OK\n"
+.set stack_length, . - stack_message
 
 .section .note.GNU-stack,"",@progbits

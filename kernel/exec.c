@@ -21,7 +21,8 @@ static paging_address_space_t *running_address_space;
 
 void exec_user_exit(int status) __attribute__((noreturn));
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
-                          uint32_t code_segment) __attribute__((noreturn));
+                          uint32_t code_segment,
+                          uintptr_t user_stack_pointer);
 
 /*
  * Copy argv strings and the pointer vector into the application's private
@@ -36,11 +37,11 @@ static int exec_build_user_arguments(int argc, char **argv,
     return -1;
   }
 
-  if ((uintptr_t)argc >= USER_APP_STACK_SIZE / sizeof(uint32_t)) {
+  if ((uintptr_t)argc >= USER_APP_STACK_INITIAL_SIZE / sizeof(uint32_t)) {
     return -1;
   }
   uintptr_t pointer_bytes = ((uintptr_t)argc + 1u) * sizeof(uint32_t);
-  if (pointer_bytes > USER_APP_STACK_SIZE) {
+  if (pointer_bytes > USER_APP_STACK_INITIAL_SIZE) {
     return -1;
   }
 
@@ -56,13 +57,13 @@ static int exec_build_user_arguments(int argc, char **argv,
 
     size_t length = 0;
     while (argv[i][length] != '\0') {
-      if (length >= USER_APP_STACK_SIZE) {
+      if (length >= USER_APP_STACK_INITIAL_SIZE) {
         return -1;
       }
       length++;
     }
 
-    if ((uintptr_t)length + 1u > cursor - USER_APP_STACK_BASE) {
+    if ((uintptr_t)length + 1u > cursor - USER_APP_STACK_INITIAL_BASE) {
       return -1;
     }
 
@@ -80,13 +81,13 @@ static int exec_build_user_arguments(int argc, char **argv,
       0xCD, 0x80,                   /* int 0x80 */
       0xEB, 0xFE                    /* jmp $ if SYS_EXIT unexpectedly returns */
   };
-  uintptr_t trampoline = USER_APP_STACK_BASE + 16u;
+  uintptr_t trampoline = USER_APP_STACK_INITIAL_BASE + 16u;
   for (size_t i = 0; i < sizeof(exit_trampoline); i++) {
     ((uint8_t *)trampoline)[i] = exit_trampoline[i];
   }
 
   cursor &= ~(uintptr_t)0x0Fu;
-  if (cursor < USER_APP_STACK_BASE + 64u) {
+  if (cursor < USER_APP_STACK_INITIAL_BASE + 64u) {
     return -1;
   }
   cursor -= 20u; /* Match the i386 cdecl entry alignment (ESP mod 16 = 12). */
@@ -242,10 +243,11 @@ void exec_user_exit(int status) {
 
 /* Page faults in user mode terminate only the current application. */
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
-                          uint32_t code_segment) {
+                          uint32_t code_segment,
+                          uintptr_t user_stack_pointer) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
-    if (paging_address_space_resolve_fault(error_code)) {
+    if (paging_address_space_resolve_fault(error_code, user_stack_pointer)) {
       return;
     }
     kprint_color("\nApplication page fault at ", COLOR_DEFAULT);
@@ -261,12 +263,15 @@ void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
 
 /* All architecturally defined CPU exceptions terminate a ring-3 app. */
 void exec_user_exception(uint32_t vector, uint32_t error_code,
-                         uint32_t instruction, uint32_t code_segment);
+                         uint32_t instruction, uint32_t code_segment,
+                         uintptr_t user_stack_pointer);
 void exec_user_exception(uint32_t vector, uint32_t error_code,
-                         uint32_t instruction, uint32_t code_segment) {
+                         uint32_t instruction, uint32_t code_segment,
+                         uintptr_t user_stack_pointer) {
   if ((code_segment & 3u) == 3u && running_address_space &&
       paging_address_space_is_active(running_address_space)) {
-    if (vector == 14u && paging_address_space_resolve_fault(error_code)) {
+    if (vector == 14u &&
+        paging_address_space_resolve_fault(error_code, user_stack_pointer)) {
       return;
     }
     kprint_color("\nApplication exception ", COLOR_DEFAULT);

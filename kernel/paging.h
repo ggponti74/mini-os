@@ -24,6 +24,7 @@ typedef struct paging_address_space {
     uintptr_t readonly_end;
     const uint8_t *backing_data;
     uint32_t backing_length;
+    uintptr_t stack_commit_low;
     /* Physical application frames indexed by virtual page; zero means absent. */
     uintptr_t app_frames[PAGING_APP_PAGE_COUNT];
 } paging_address_space_t;
@@ -79,9 +80,10 @@ int paging_address_space_deactivate(paging_address_space_t *space);
 int paging_address_space_is_active(const paging_address_space_t *space);
 void paging_address_space_destroy(paging_address_space_t *space);
 /*
- * Allocate and map the zeroed 64 KiB user stack in the reserved high window.
- * Returns its initial ESP (the exclusive upper bound) through stack_top.
- * Stack frames are owned by the address space and released by destroy.
+ * Allocate the initial 64 KiB of the bounded stack in the reserved high
+ * window. Lower pages grow on demand; a guard page remains below the limit.
+ * Returns the exclusive upper bound through stack_top. Stack frames are
+ * owned by the address space and released by destroy.
  */
 int paging_address_space_create_user_stack(paging_address_space_t *space,
                                            uintptr_t *stack_top);
@@ -89,7 +91,8 @@ int paging_address_space_set_readonly_end(paging_address_space_t *space,
                                           uintptr_t readonly_end);
 int paging_address_space_set_backing(paging_address_space_t *space,
                                      const uint8_t *data, uint32_t length);
-int paging_address_space_resolve_fault(uint32_t error_code);
+int paging_address_space_resolve_fault(uint32_t error_code,
+                                       uintptr_t user_stack_pointer);
 int paging_address_space_allocate_page(paging_address_space_t *space,
                                        uintptr_t virtual_address,
                                        uint32_t flags,

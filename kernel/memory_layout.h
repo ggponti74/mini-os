@@ -12,9 +12,16 @@
 #define USER_APP_MAX_SIZE 0x00100000u
 #define USER_APP_HEAP_LIMIT (USER_APP_LOAD_BASE + USER_APP_MAX_SIZE)
 
-/* A private, 64 KiB user stack at the top of the 4-8 MiB page-table window. */
-#define USER_APP_STACK_BASE 0x007F0000u
-#define USER_APP_STACK_SIZE 0x00010000u
+/*
+ * A bounded 256 KiB user stack at the top of the private 4-8 MiB window.
+ * The top 64 KiB is committed at launch; lower pages grow on demand.
+ * One permanently unmapped guard page sits immediately below the limit.
+ */
+#define USER_APP_STACK_BASE 0x007C0000u
+#define USER_APP_STACK_SIZE 0x00040000u
+#define USER_APP_STACK_INITIAL_SIZE 0x00010000u
 #define USER_APP_STACK_TOP (USER_APP_STACK_BASE + USER_APP_STACK_SIZE)
+#define USER_APP_STACK_INITIAL_BASE (USER_APP_STACK_TOP - USER_APP_STACK_INITIAL_SIZE)
+#define USER_APP_STACK_GUARD_BASE (USER_APP_STACK_BASE - 0x1000u)
 
 #endif

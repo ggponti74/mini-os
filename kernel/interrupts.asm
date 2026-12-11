@@ -97,14 +97,14 @@ page_fault_stub:
     mov eax, [esp]
     mov edx, [esp + 4]
     mov ecx, [esp + 8]
-    push ecx
-    push edx
-    push eax
+    push dword [esp + 16]   ; user ESP from privilege-transition frame
+    push ecx                 ; CS
+    push edx                 ; EIP
+    push eax                 ; error code
     call exec_user_page_fault
-.page_fault_halt:
-    cli
-    hlt
-    jmp .page_fault_halt
+    add esp, 16              ; discard C arguments
+    add esp, 4               ; discard CPU-pushed page-fault error code
+    iretd
 syscall_stub:
     cld
     pusha
@@ -205,6 +205,13 @@ exception_common:
     lea esi, [esp + 48]      ; vector, error, EIP, CS
     mov ebp, esp
     and esp, 0xFFFFFFF0
+    test dword [esi + 12], 3
+    jz .kernel_exception_stack
+    push dword [esi + 20]   ; user ESP from privilege-transition frame
+    jmp .exception_args
+.kernel_exception_stack:
+    push dword 0            ; no user ESP on a ring-0 exception
+.exception_args:
     push dword [esi + 12]   ; CS
     push dword [esi + 8]    ; EIP
     push dword [esi + 4]    ; error code
