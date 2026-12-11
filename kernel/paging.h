@@ -45,11 +45,15 @@ int paging_is_enabled(void);
  * unmapped and accepts only user-accessible mappings. Mapped physical frames
  * remain caller-owned and are not freed by destroy/unmap.
  *
- * Address-space activation is deliberately not exposed yet: the current
- * kernel identity map overlaps this window, so switching safely requires a
- * separate kernel mapping strategy first.
+ * The kernel identity map is retained in every directory. The private
+ * application window replaces only its own 4-5 MiB virtual range, so kernel
+ * code, data, heap, and stack remain mapped while an address space is active.
  */
 int paging_address_space_create(paging_address_space_t *space);
+/* Activate one address space, or restore the kernel page directory. */
+int paging_address_space_activate(paging_address_space_t *space);
+int paging_address_space_deactivate(paging_address_space_t *space);
+int paging_address_space_is_active(const paging_address_space_t *space);
 void paging_address_space_destroy(paging_address_space_t *space);
 int paging_address_space_map(paging_address_space_t *space,
                              uintptr_t virtual_address,
