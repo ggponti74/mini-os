@@ -53,7 +53,10 @@ irq0_timer_stub:
     mov ds, ax
     mov es, ax
 
+    mov ebp, esp
+    and esp, 0xFFFFFFF0
     call hal_timer_irq_handler
+    mov esp, ebp
 
     pop gs
     pop fs
@@ -75,7 +78,10 @@ irq1_keyboard_stub:
     mov ds, ax
     mov es, ax
 
+    mov ebp, esp
+    and esp, 0xFFFFFFF0
     call keyboard_handler
+    mov esp, ebp
 
     pop gs
     pop fs
@@ -110,18 +116,22 @@ syscall_stub:
     mov ds, ax
     mov es, ax
     lea esi, [esp + 16]      ; address of the PUSHA register frame
+    mov ebp, esp
+    and esp, 0xFFFFFFF0
     push dword [esi + 20]    ; arg3 (EDX)
     push dword [esi + 24]    ; arg2 (ECX)
     push dword [esi + 16]    ; arg1 (EBX)
     push dword [esi + 28]    ; syscall number (EAX)
     call syscall_dispatch
     add esp, 16
+    mov esp, ebp
     cmp dword [esi + 28], SYS_EXIT
     jne .syscall_return
     cli
+    mov ebp, esp
+    and esp, 0xFFFFFFF0
     push eax
     call exec_user_exit
-    add esp, 4
 .syscall_return:
     mov [esi + 28], eax
     pop gs
@@ -193,6 +203,8 @@ exception_common:
     mov ds, ax
     mov es, ax
     lea esi, [esp + 48]      ; vector, error, EIP, CS
+    mov ebp, esp
+    and esp, 0xFFFFFFF0
     push dword [esi + 12]   ; CS
     push dword [esi + 8]    ; EIP
     push dword [esi + 4]    ; error code
