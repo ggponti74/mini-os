@@ -1741,6 +1741,68 @@ static void test_scheduler_waitpid(void) {
   scheduler_init();
 }
 
+static scheduler_semaphore_t test_semaphore;
+static char semaphore_trace[8];
+static uint32_t semaphore_trace_length;
+
+static void semaphore_waiter_a(void *argument) {
+  (void)argument;
+  semaphore_trace[semaphore_trace_length++] = 'A';
+  CHECK(scheduler_semaphore_wait(&test_semaphore) == 0);
+  semaphore_trace[semaphore_trace_length++] = 'D';
+}
+
+static void semaphore_waiter_b(void *argument) {
+  (void)argument;
+  semaphore_trace[semaphore_trace_length++] = 'B';
+  CHECK(scheduler_semaphore_wait(&test_semaphore) == 0);
+  semaphore_trace[semaphore_trace_length++] = 'E';
+}
+
+static void semaphore_poster(void *argument) {
+  (void)argument;
+  semaphore_trace[semaphore_trace_length++] = 'C';
+  CHECK(scheduler_semaphore_post(&test_semaphore) == 0);
+  CHECK(scheduler_semaphore_post(&test_semaphore) == 0);
+}
+
+static void semaphore_immediate_waiter(void *argument) {
+  (void)argument;
+  CHECK(scheduler_semaphore_wait(&test_semaphore) == 0);
+  CHECK(scheduler_semaphore_wait(&test_semaphore) == 0);
+  semaphore_trace[semaphore_trace_length++] = 'F';
+}
+
+static void test_scheduler_semaphore(void) {
+  scheduler_init();
+  scheduler_semaphore_init(&test_semaphore, 0);
+  semaphore_trace_length = 0;
+  CHECK(scheduler_spawn("sem-a", semaphore_waiter_a, 0) > 0);
+  CHECK(scheduler_spawn("sem-b", semaphore_waiter_b, 0) > 0);
+  CHECK(scheduler_spawn("sem-post", semaphore_poster, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(semaphore_trace_length == 5);
+  CHECK(semaphore_trace[0] == 'A');
+  CHECK(semaphore_trace[1] == 'B');
+  CHECK(semaphore_trace[2] == 'C');
+  CHECK(semaphore_trace[3] == 'D');
+  CHECK(semaphore_trace[4] == 'E');
+  CHECK(test_semaphore.waiter_count == 0);
+  CHECK(test_semaphore.count == 0);
+
+  scheduler_semaphore_init(&test_semaphore, 2);
+  CHECK(scheduler_spawn("sem-immediate", semaphore_immediate_waiter, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(semaphore_trace[5] == 'F');
+  CHECK(test_semaphore.count == 0);
+  scheduler_semaphore_init(&test_semaphore, 0xFFFFFFFFu);
+  CHECK(test_semaphore.count == 0xFFFFFFFFu);
+  CHECK(scheduler_semaphore_post(&test_semaphore) == -1);
+  CHECK(test_semaphore.count == 0xFFFFFFFFu);
+  CHECK(scheduler_semaphore_wait(0) == -1);
+  scheduler_init();
+}
+
 static char timed_sleep_trace[8];
 static uint32_t timed_sleep_trace_length;
 
@@ -1957,6 +2019,7 @@ static int32_t test_main(void) {
   test_scheduler_block_wakeup();
   test_scheduler_timed_sleep();
   test_scheduler_waitpid();
+  test_scheduler_semaphore();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();
