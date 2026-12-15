@@ -28,6 +28,7 @@ process_t *process_create(const char *name, uint32_t parent_pid) {
             next_pid = 1;
         }
         process->parent_pid = parent_pid;
+        process->slot = i;
         process->state = PROCESS_CREATED;
 
         uint32_t length = 0;
@@ -58,6 +59,14 @@ process_t *process_current(void) {
 
 uint32_t process_current_pid(void) {
     return current_process ? current_process->pid : 0;
+}
+
+uint32_t process_slot_index(const process_t *process) {
+    if (!process || process->state == PROCESS_UNUSED ||
+        process->slot >= PROCESS_MAX_COUNT) {
+        return PROCESS_MAX_COUNT;
+    }
+    return process->slot;
 }
 
 void process_mark_exited(process_t *process, int32_t status) {
