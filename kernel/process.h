@@ -38,6 +38,9 @@ typedef struct process {
     uint32_t *saved_kernel_esp;
     uint64_t wake_tick;
     uint32_t sleep_pending;
+    uint32_t wait_pending;
+    uint32_t wait_target_pid;
+    uint32_t wait_claimed;
     process_task_entry_t task_entry;
     void *task_argument;
     paging_address_space_t address_space;
