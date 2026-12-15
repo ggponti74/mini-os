@@ -156,7 +156,7 @@ test:
 	@echo Syscall tests require a Linux 32-bit runtime.
 	@exit /b 1
 else
-$(BUILD)/syscall_test: tests/syscall_test.c kernel/sys/syscall.c \
+$(BUILD)/syscall_test: tests/syscall_test.c kernel/sys/syscall.c kernel/process.c \
                       kernel/sys/syscall.h kernel/fcntl.h kernel/errno.h \
                       kernel/memory_layout.h \
                       kernel/display.h kernel/fs/initrd.h kernel/fs/vfs.h \
@@ -164,7 +164,7 @@ $(BUILD)/syscall_test: tests/syscall_test.c kernel/sys/syscall.c \
                       kernel/rtc.h kernel/io.h kernel/sys/stat.h | $(BUILD)
 	$(CC) -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin \
 		-nostdlib -static -O0 -Ikernel -Wl,-e,_start -o $@ \
-		kernel/sys/syscall.c tests/syscall_test.c
+		kernel/sys/syscall.c kernel/process.c tests/syscall_test.c
 
 test: $(BUILD)/syscall_test
 	./$(BUILD)/syscall_test
