@@ -34,6 +34,7 @@ typedef struct process {
 process_t *process_create(const char *name, uint32_t parent_pid);
 int process_set_current(process_t *process);
 int process_mark_ready(process_t *process);
+int process_cancel_ready(process_t *process);
 process_t *process_current(void);
 uint32_t process_current_pid(void);
 uint32_t process_slot_index(const process_t *process);
