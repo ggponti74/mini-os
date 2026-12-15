@@ -6,6 +6,7 @@
 
 #define PROCESS_MAX_COUNT 8u
 #define PROCESS_NAME_MAX 64u
+#define PROCESS_KERNEL_STACK_SIZE 16384u
 
 typedef enum {
     PROCESS_UNUSED = 0,
@@ -28,6 +29,8 @@ typedef struct process {
     process_state_t state;
     int32_t exit_status;
     char name[PROCESS_NAME_MAX];
+    /* Dedicated ring-0 entry stack used by this process's TSS.esp0. */
+    uint8_t kernel_stack[PROCESS_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
     paging_address_space_t address_space;
 } process_t;
 
@@ -38,6 +41,7 @@ int process_cancel_ready(process_t *process);
 process_t *process_current(void);
 uint32_t process_current_pid(void);
 uint32_t process_slot_index(const process_t *process);
+uintptr_t process_kernel_stack_top(const process_t *process);
 void process_mark_exited(process_t *process, int32_t status);
 void process_release(process_t *process);
 
