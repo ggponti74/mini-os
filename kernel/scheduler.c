@@ -326,6 +326,104 @@ int scheduler_semaphore_wait(scheduler_semaphore_t *semaphore) {
     return 0;
 }
 
+void scheduler_mutex_init(scheduler_mutex_t *mutex) {
+    if (!mutex) return;
+    uint32_t flags = scheduler_irq_save();
+    mutex->owner = 0;
+    mutex->waiter_count = 0;
+    for (uint32_t i = 0; i < PROCESS_MAX_COUNT; i++) {
+        mutex->waiters[i] = 0;
+    }
+    scheduler_irq_restore(flags);
+}
+
+int scheduler_mutex_trylock(scheduler_mutex_t *mutex) {
+    if (!mutex) return -1;
+    uint32_t flags = scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current || mutex->owner == current) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    if (mutex->owner) {
+        scheduler_irq_restore(flags);
+        return 1;
+    }
+    mutex->owner = current;
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
+int scheduler_mutex_lock(scheduler_mutex_t *mutex) {
+    if (!mutex) return -1;
+    uint32_t flags = scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current || mutex->owner == current) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    if (!mutex->owner) {
+        mutex->owner = current;
+        scheduler_irq_restore(flags);
+        return 0;
+    }
+    if (mutex->waiter_count >= PROCESS_MAX_COUNT) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    mutex->waiters[mutex->waiter_count++] = current;
+    if (process_mark_blocked(current) != 0) {
+        mutex->waiters[--mutex->waiter_count] = 0;
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    current->sleep_pending = 0;
+
+    process_t *next = scheduler_pick_next();
+    if (next) {
+        if (!next->saved_kernel_esp) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, next->saved_kernel_esp);
+    } else {
+        if (!bootstrap_stack_pointer) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
+    }
+
+    /* Unlock transfers ownership before waking us, so no retry is needed. */
+    scheduler_irq_restore(flags);
+    return mutex->owner == current ? 0 : -1;
+}
+
+int scheduler_mutex_unlock(scheduler_mutex_t *mutex) {
+    if (!mutex) return -1;
+    uint32_t flags = scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current || mutex->owner != current) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    if (mutex->waiter_count == 0) {
+        mutex->owner = 0;
+        scheduler_irq_restore(flags);
+        return 0;
+    }
+
+    process_t *next_owner = mutex->waiters[0];
+    if (!next_owner || next_owner->state != PROCESS_BLOCKED ||
+        scheduler_wake(next_owner) != 0) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    for (uint32_t i = 1; i < mutex->waiter_count; i++) {
+        mutex->waiters[i - 1] = mutex->waiters[i];
+    }
+    mutex->waiters[--mutex->waiter_count] = 0;
+    mutex->owner = next_owner;
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
 void scheduler_semaphore_init(scheduler_semaphore_t *semaphore,
                               uint32_t initial_count) {
     if (!semaphore) {
