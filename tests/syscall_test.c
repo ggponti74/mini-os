@@ -1706,6 +1706,49 @@ static void blocking_task_b(void *argument) {
   blocking_task_trace[blocking_task_trace_length++] = 'D';
 }
 
+static char timed_sleep_trace[8];
+static uint32_t timed_sleep_trace_length;
+
+static void timed_sleep_task_a(void *argument) {
+  (void)argument;
+  timed_sleep_trace[timed_sleep_trace_length++] = 'A';
+  CHECK(scheduler_sleep_current(3) == 0);
+  timed_sleep_trace[timed_sleep_trace_length++] = 'C';
+}
+
+static void timed_sleep_task_b(void *argument) {
+  (void)argument;
+  timed_sleep_trace[timed_sleep_trace_length++] = 'B';
+  test_timer_ticks++;
+  scheduler_timer_tick();
+  test_timer_ticks++;
+  scheduler_timer_tick();
+  CHECK(timed_sleep_trace_length == 2);
+  test_timer_ticks++;
+  scheduler_timer_tick();
+  timed_sleep_trace[timed_sleep_trace_length++] = 'D';
+}
+
+static void test_scheduler_timed_sleep(void) {
+  scheduler_init();
+  timed_sleep_trace_length = 0;
+  test_timer_ticks = 200;
+  for (uint32_t i = 0; i < sizeof(timed_sleep_trace); i++) {
+    timed_sleep_trace[i] = 0;
+  }
+  CHECK(scheduler_spawn("sleep-a", timed_sleep_task_a, 0) > 0);
+  CHECK(scheduler_spawn("sleep-b", timed_sleep_task_b, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(timed_sleep_trace_length == 4);
+  CHECK(timed_sleep_trace[0] == 'A');
+  CHECK(timed_sleep_trace[1] == 'B');
+  CHECK(timed_sleep_trace[2] == 'C');
+  CHECK(timed_sleep_trace[3] == 'D');
+  CHECK(scheduler_ready_count() == 0);
+  CHECK(process_current() == 0);
+  scheduler_init();
+}
+
 static void test_scheduler_block_wakeup(void) {
   scheduler_init();
   blocking_task_trace_length = 0;
@@ -1875,6 +1918,7 @@ static int32_t test_main(void) {
   test_cooperative_scheduler_contexts();
   test_timer_preemptive_scheduler();
   test_scheduler_block_wakeup();
+  test_scheduler_timed_sleep();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();
