@@ -11,6 +11,7 @@ extern hal_timer_irq_handler
 extern keyboard_handler
 extern syscall_dispatch
 extern exec_app_exit
+extern exec_user_exit
 extern exec_user_page_fault
 extern exec_user_exception
 
