@@ -1556,6 +1556,19 @@ static void test_process_identity(void) {
   CHECK(process_current() == process);
   CHECK(process_current_pid() == process->pid);
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == (int32_t)process->pid);
+  CHECK(syscall_dispatch(SYS_UMASK, 0077, 0, 0) == 0022);
+  CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0077);
+  CHECK(syscall_dispatch(SYS_FCNTL, 1, F_SETFD, FD_CLOEXEC) == 0);
+  CHECK(syscall_dispatch(SYS_FCNTL, 1, F_GETFD, 0) == FD_CLOEXEC);
+  const uint32_t heap_base = USER_APP_LOAD_BASE + 0x1000;
+  CHECK(syscall_dispatch(SYS_APP_SBRK, 0, heap_base,
+                         USER_APP_HEAP_LIMIT) == (int32_t)heap_base);
+  CHECK(syscall_dispatch(SYS_APP_SBRK, 8, heap_base,
+                         USER_APP_HEAP_LIMIT) == (int32_t)heap_base);
+  int process_fd = syscall_dispatch(SYS_OPEN, (uint32_t)"file",
+                                    O_RDONLY, 0);
+  CHECK(process_fd == 3);
+  syscall_process_cleanup(process_slot_index(process));
   process_mark_exited(process, 23);
   CHECK(process->state == PROCESS_EXITED);
   CHECK(process->exit_status == 23);
@@ -1565,17 +1578,24 @@ static void test_process_identity(void) {
   process_release(process);
   CHECK(process->state == PROCESS_UNUSED);
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == 0);
+  CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0022);
+  CHECK(syscall_dispatch(SYS_FCNTL, 1, F_GETFD, 0) == 0);
+  CHECK(syscall_dispatch(SYS_CLOSE, 3, 0, 0) == -EBADF);
 
   process = process_create("next-process", 0);
   CHECK(process != 0);
   if (process) {
     CHECK(process->pid > previous_pid);
+    CHECK(process_set_current(process) == 0);
+    CHECK(syscall_dispatch(SYS_APP_SBRK, 0, heap_base,
+                           USER_APP_HEAP_LIMIT) == (int32_t)heap_base);
+    syscall_process_cleanup(process_slot_index(process));
+    process_mark_exited(process, 0);
     process_release(process);
   }
 }
 
 static int32_t test_main(void) {
-  test_process_identity();
   reset_file();
   directory_node.flags = FS_DIRECTORY;
   directory_node.mode = 0700;
@@ -1585,6 +1605,7 @@ static int32_t test_main(void) {
   syscall_dispatch(SYS_UMASK, 0022, 0, 0);
   test_timer_ticks = 1234;
 
+  test_process_identity();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();

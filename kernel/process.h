@@ -23,6 +23,7 @@ typedef enum {
 typedef struct process {
     uint32_t pid;
     uint32_t parent_pid;
+    uint32_t slot;
     process_state_t state;
     int32_t exit_status;
     char name[PROCESS_NAME_MAX];
@@ -33,6 +34,7 @@ process_t *process_create(const char *name, uint32_t parent_pid);
 int process_set_current(process_t *process);
 process_t *process_current(void);
 uint32_t process_current_pid(void);
+uint32_t process_slot_index(const process_t *process);
 void process_mark_exited(process_t *process, int32_t status);
 void process_release(process_t *process);
 
