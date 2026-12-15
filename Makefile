@@ -170,7 +170,7 @@ $(BUILD)/syscall_test: tests/syscall_test.c tests/paging_test_stubs.c kernel/arc
                       kernel/rtc.h kernel/io.h kernel/paging.h \
                       kernel/sys/stat.h | $(BUILD)
 	$(CC) -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin \
-		-nostdlib -static -O0 -Ikernel -Wl,-e,_start -o $@ \
+		-DSCHEDULER_TEST -nostdlib -static -O0 -Ikernel -Wl,-e,_start -o $@ \
 		$(BUILD)/arch_context_test.o \
 		kernel/sys/syscall.c kernel/process.c kernel/scheduler.c kernel/arch_context.c \
 		tests/paging_test_stubs.c tests/syscall_test.c

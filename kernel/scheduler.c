@@ -1,13 +1,70 @@
 #include "scheduler.h"
 
+#include "arch_context.h"
+
 static process_t *ready_queue[PROCESS_MAX_COUNT];
 static uint32_t ready_count;
+static process_t *owned_tasks[PROCESS_MAX_COUNT];
+static uint32_t owned_task_count;
+static uint32_t *bootstrap_stack_pointer;
+static uint32_t scheduler_running;
+static uint32_t scheduler_initial_interrupts_enabled;
+
+static uint32_t scheduler_irq_save(void) {
+    uint32_t flags;
+#ifdef SCHEDULER_TEST
+    __asm__ volatile("pushfl; popl %0" : "=r"(flags) : : "memory");
+#else
+    __asm__ volatile("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+#endif
+    return flags;
+}
+
+static void scheduler_irq_restore(uint32_t flags) {
+#ifndef SCHEDULER_TEST
+    if (flags & (1u << 9)) {
+        __asm__ volatile("sti" ::: "memory");
+    }
+#else
+    (void)flags;
+#endif
+}
+
+static void scheduler_halt(void) __attribute__((noreturn));
+static void scheduler_halt(void) {
+    for (;;) {
+        __asm__ volatile("cli; hlt" ::: "memory");
+    }
+}
+
+static void scheduler_task_trampoline(void *argument) {
+    process_t *process = (process_t *)argument;
+    if (!process || !process->task_entry) {
+        scheduler_exit(-1);
+    }
+
+#ifndef SCHEDULER_TEST
+    if (scheduler_initial_interrupts_enabled) {
+        __asm__ volatile("sti" ::: "memory");
+    }
+#endif
+
+    process->task_entry(process->task_argument);
+    scheduler_exit(0);
+}
 
 void scheduler_init(void) {
+    uint32_t flags = scheduler_irq_save();
     for (uint32_t i = 0; i < PROCESS_MAX_COUNT; i++) {
         ready_queue[i] = 0;
+        owned_tasks[i] = 0;
     }
     ready_count = 0;
+    owned_task_count = 0;
+    bootstrap_stack_pointer = 0;
+    scheduler_running = 0;
+    scheduler_initial_interrupts_enabled = 0;
+    scheduler_irq_restore(flags);
 }
 
 uint32_t scheduler_ready_count(void) {
@@ -24,24 +81,30 @@ static int scheduler_contains(const process_t *process) {
 }
 
 int scheduler_enqueue(process_t *process) {
+    uint32_t flags = scheduler_irq_save();
     if (!process || scheduler_contains(process) ||
         ready_count >= PROCESS_MAX_COUNT ||
         (process->state != PROCESS_CREATED &&
          process->state != PROCESS_READY)) {
+        scheduler_irq_restore(flags);
         return -1;
     }
 
     if (process->state == PROCESS_CREATED &&
         process_mark_ready(process) != 0) {
+        scheduler_irq_restore(flags);
         return -1;
     }
 
     ready_queue[ready_count++] = process;
+    scheduler_irq_restore(flags);
     return 0;
 }
 
 process_t *scheduler_pick_next(void) {
+    uint32_t flags = scheduler_irq_save();
     if (process_current() || ready_count == 0) {
+        scheduler_irq_restore(flags);
         return 0;
     }
 
@@ -52,26 +115,34 @@ process_t *scheduler_pick_next(void) {
     ready_queue[--ready_count] = 0;
 
     if (process_set_current(next) != 0) {
+        scheduler_irq_restore(flags);
         return 0;
     }
+    scheduler_irq_restore(flags);
     return next;
 }
 
 int scheduler_requeue_current(void) {
+    uint32_t flags = scheduler_irq_save();
     process_t *current = process_current();
     if (!current || ready_count >= PROCESS_MAX_COUNT) {
+        scheduler_irq_restore(flags);
         return -1;
     }
 
     if (process_mark_ready(current) != 0) {
+        scheduler_irq_restore(flags);
         return -1;
     }
     ready_queue[ready_count++] = current;
+    scheduler_irq_restore(flags);
     return 0;
 }
 
 int scheduler_remove(process_t *process) {
+    uint32_t flags = scheduler_irq_save();
     if (!process) {
+        scheduler_irq_restore(flags);
         return -1;
     }
 
@@ -84,7 +155,142 @@ int scheduler_remove(process_t *process) {
             ready_queue[j - 1] = ready_queue[j];
         }
         ready_queue[--ready_count] = 0;
-        return process_cancel_ready(process);
+        int result = process_cancel_ready(process);
+        scheduler_irq_restore(flags);
+        return result;
     }
+    scheduler_irq_restore(flags);
     return -1;
+}
+
+int32_t scheduler_spawn(const char *name, process_task_entry_t entry,
+                        void *argument) {
+    if (!name || !entry) {
+        return -1;
+    }
+
+    uint32_t flags = scheduler_irq_save();
+    if (owned_task_count >= PROCESS_MAX_COUNT) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    process_t *process = process_create(name, process_current_pid());
+    if (!process) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    process->task_entry = entry;
+    process->task_argument = argument;
+    uintptr_t stack_bottom = (uintptr_t)process->task_stack;
+    uintptr_t stack_top = stack_bottom + sizeof(process->task_stack);
+    if (arch_context_init(stack_bottom, stack_top, scheduler_task_trampoline,
+                          process, &process->saved_kernel_esp) != 0) {
+        process_release(process);
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    if (scheduler_enqueue(process) != 0) {
+        process_release(process);
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    owned_tasks[owned_task_count++] = process;
+    int32_t pid = (int32_t)process->pid;
+    scheduler_irq_restore(flags);
+    return pid;
+}
+
+int scheduler_run(void) {
+    uint32_t flags = scheduler_irq_save();
+    if (scheduler_running || process_current()) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    for (uint32_t i = 0; i < ready_count; i++) {
+        if (!ready_queue[i] || !ready_queue[i]->saved_kernel_esp) {
+            scheduler_irq_restore(flags);
+            return -1;
+        }
+    }
+    scheduler_running = 1;
+#ifdef SCHEDULER_TEST
+    scheduler_initial_interrupts_enabled = 0;
+#else
+    scheduler_initial_interrupts_enabled = (flags & (1u << 9)) != 0;
+#endif
+
+    while (ready_count != 0) {
+        process_t *next = scheduler_pick_next();
+        if (!next || !next->saved_kernel_esp) {
+            scheduler_running = 0;
+            scheduler_irq_restore(flags);
+            return -1;
+        }
+        arch_context_switch(&bootstrap_stack_pointer, next->saved_kernel_esp);
+    }
+
+    scheduler_running = 0;
+    for (uint32_t i = 0; i < owned_task_count; i++) {
+        process_t *process = owned_tasks[i];
+        if (process && process->state == PROCESS_EXITED) {
+            process_release(process);
+        }
+        owned_tasks[i] = 0;
+    }
+    owned_task_count = 0;
+    bootstrap_stack_pointer = 0;
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
+int scheduler_yield(void) {
+    if (!scheduler_running || !process_current()) {
+        return -1;
+    }
+
+    uint32_t flags = scheduler_irq_save();
+    if (ready_count == 0) {
+        scheduler_irq_restore(flags);
+        return 0;
+    }
+
+    process_t *current = process_current();
+    if (scheduler_requeue_current() != 0) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    process_t *next = scheduler_pick_next();
+    if (!next || !next->saved_kernel_esp) {
+        scheduler_halt();
+    }
+
+    arch_context_switch(&current->saved_kernel_esp, next->saved_kernel_esp);
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
+void scheduler_exit(int32_t status) {
+    (void)scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current) {
+        scheduler_halt();
+    }
+
+    process_mark_exited(current, status);
+    process_t *next = scheduler_pick_next();
+    if (next) {
+        if (!next->saved_kernel_esp) {
+            scheduler_halt();
+        }
+        arch_context_switch(&current->saved_kernel_esp, next->saved_kernel_esp);
+    } else {
+        if (!bootstrap_stack_pointer) {
+            scheduler_halt();
+        }
+        arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
+    }
+    scheduler_halt();
 }

@@ -4,17 +4,28 @@
 #include <stdint.h>
 #include "process.h"
 
-/*
- * Fixed-capacity FIFO ready queue. This module selects logical runnable
- * processes only; it does not save CPU registers, switch stacks, change CR3,
- * or enable timer-driven preemption. Callers must serialize queue operations
- * against interrupts before connecting it to a live scheduler.
- */
+/* Fixed-capacity FIFO ready queue and cooperative ring-0 task scheduler. */
 void scheduler_init(void);
 int scheduler_enqueue(process_t *process);
 process_t *scheduler_pick_next(void);
 int scheduler_requeue_current(void);
 int scheduler_remove(process_t *process);
 uint32_t scheduler_ready_count(void);
+
+/*
+ * Create a kernel task and queue it for execution. Returns its nonzero PID,
+ * or -1 on failure. The task receives a private ring-0 stack.
+ */
+int32_t scheduler_spawn(const char *name, process_task_entry_t entry,
+                        void *argument);
+
+/* Run queued tasks until all have exited. This call is not reentrant. */
+int scheduler_run(void);
+
+/* Yield to the next ready task; returns when this task is scheduled again. */
+int scheduler_yield(void);
+
+/* Finish the current task and never return. */
+void scheduler_exit(int32_t status) __attribute__((noreturn));
 
 #endif

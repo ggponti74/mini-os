@@ -7,6 +7,7 @@
 #define PROCESS_MAX_COUNT 8u
 #define PROCESS_NAME_MAX 64u
 #define PROCESS_KERNEL_STACK_SIZE 16384u
+#define PROCESS_TASK_STACK_SIZE 16384u
 
 typedef enum {
     PROCESS_UNUSED = 0,
@@ -16,11 +17,11 @@ typedef enum {
     PROCESS_EXITED
 } process_state_t;
 
+typedef void (*process_task_entry_t)(void *argument);
+
 /*
  * Fixed-size process descriptors keep process metadata independent of the
- * kernel heap. The address space is embedded so its lifetime is exactly the
- * lifetime of the descriptor; future scheduler work can retain descriptors
- * without relocating paging state.
+ * kernel heap. The address space and both stacks have descriptor lifetime.
  */
 typedef struct process {
     uint32_t pid;
@@ -29,8 +30,13 @@ typedef struct process {
     process_state_t state;
     int32_t exit_status;
     char name[PROCESS_NAME_MAX];
-    /* Dedicated ring-0 entry stack used by this process's TSS.esp0. */
+    /* Ring-3 privilege-transition stack, installed in TSS.esp0. */
     uint8_t kernel_stack[PROCESS_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
+    /* Separate ring-0 continuation stack used by cooperative kernel tasks. */
+    uint8_t task_stack[PROCESS_TASK_STACK_SIZE] __attribute__((aligned(16)));
+    uint32_t *saved_kernel_esp;
+    process_task_entry_t task_entry;
+    void *task_argument;
     paging_address_space_t address_space;
 } process_t;
 
