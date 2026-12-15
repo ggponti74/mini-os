@@ -36,18 +36,59 @@ typedef struct {
   uint8_t flags;
 } syscall_fd_t;
 
-static syscall_fd_t descriptors[SYSCALL_FD_COUNT];
-static uint8_t standard_descriptor_flags[3];
-static syscall_open_file_t open_files[SYSCALL_FD_COUNT];
-static uint8_t stdin_line[STDIN_LINE_CAPACITY];
-static uint32_t stdin_line_length;
-static uint32_t stdin_line_offset;
-static uint8_t stdin_line_ready;
-static uint32_t app_heap_base;
-static uint32_t app_heap_break;
-static uint32_t app_heap_limit;
-static uint8_t app_heap_initialized;
-static uint32_t process_umask = 0022;
+typedef struct {
+  syscall_fd_t descriptors[SYSCALL_FD_COUNT];
+  uint8_t standard_descriptor_flags[3];
+  syscall_open_file_t open_files[SYSCALL_FD_COUNT];
+  uint8_t stdin_line[STDIN_LINE_CAPACITY];
+  uint32_t stdin_line_length;
+  uint32_t stdin_line_offset;
+  uint8_t stdin_line_ready;
+  uint32_t app_heap_base;
+  uint32_t app_heap_break;
+  uint32_t app_heap_limit;
+  uint8_t app_heap_initialized;
+  uint32_t process_umask;
+  uint8_t initialized;
+} syscall_context_t;
+
+static syscall_context_t kernel_syscall_context = {
+    .process_umask = 0022,
+    .initialized = 1
+};
+static syscall_context_t process_syscall_contexts[PROCESS_MAX_COUNT];
+
+static syscall_context_t *syscall_current_context(void) {
+  process_t *process = process_current();
+  if (!process) {
+    return &kernel_syscall_context;
+  }
+
+  uint32_t slot = process_slot_index(process);
+  if (slot >= PROCESS_MAX_COUNT) {
+    return &kernel_syscall_context;
+  }
+
+  syscall_context_t *context = &process_syscall_contexts[slot];
+  if (!context->initialized) {
+    context->process_umask = 0022;
+    context->initialized = 1;
+  }
+  return context;
+}
+
+#define descriptors (syscall_current_context()->descriptors)
+#define standard_descriptor_flags (syscall_current_context()->standard_descriptor_flags)
+#define open_files (syscall_current_context()->open_files)
+#define stdin_line (syscall_current_context()->stdin_line)
+#define stdin_line_length (syscall_current_context()->stdin_line_length)
+#define stdin_line_offset (syscall_current_context()->stdin_line_offset)
+#define stdin_line_ready (syscall_current_context()->stdin_line_ready)
+#define app_heap_base (syscall_current_context()->app_heap_base)
+#define app_heap_break (syscall_current_context()->app_heap_break)
+#define app_heap_limit (syscall_current_context()->app_heap_limit)
+#define app_heap_initialized (syscall_current_context()->app_heap_initialized)
+#define process_umask (syscall_current_context()->process_umask)
 
 typedef struct { int32_t tv_sec; int32_t tv_nsec; } syscall_timespec_t;
 typedef struct { int32_t tv_sec; int32_t tv_usec; } syscall_timeval_t;
