@@ -25,6 +25,9 @@ int scheduler_run(void);
 /* Yield to the next ready task; returns when this task is scheduled again. */
 int scheduler_yield(void);
 
+/* Preempt the current kernel task from the timer interrupt when peers wait. */
+void scheduler_timer_tick(void);
+
 /* Finish the current task and never return. */
 void scheduler_exit(int32_t status) __attribute__((noreturn));
 
