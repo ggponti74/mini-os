@@ -1623,13 +1623,17 @@ static void test_process_identity(void) {
 
 void arch_context_entry_trampoline(void) {}
 
+static void test_context_entry(void *argument) {
+  (void)argument;
+}
+
 static void test_arch_context_frame(void) {
   uint8_t stack[256] __attribute__((aligned(16)));
   uint32_t *saved = 0;
   void *argument = (void *)(uintptr_t)0x12345678u;
   uintptr_t bottom = (uintptr_t)stack;
   uintptr_t top = bottom + sizeof(stack);
-  CHECK(arch_context_init(bottom, top, (void (*)(void *))test_arch_context_frame,
+  CHECK(arch_context_init(bottom, top, test_context_entry,
                           argument, &saved) == 0);
   CHECK(saved != 0);
   if (saved) {
@@ -1638,17 +1642,17 @@ static void test_arch_context_frame(void) {
           saved[2] == 0 && saved[3] == 0);
     CHECK(saved[4] == 0x2u);
     CHECK(saved[5] == (uint32_t)(uintptr_t)arch_context_entry_trampoline);
-    CHECK(saved[6] == (uint32_t)(uintptr_t)test_arch_context_frame);
+    CHECK(saved[6] == (uint32_t)(uintptr_t)test_context_entry);
     CHECK(saved[7] == (uint32_t)(uintptr_t)argument);
     CHECK((uintptr_t)saved >= bottom);
     CHECK((uintptr_t)(saved + 8) <= top);
   }
   CHECK(arch_context_init(bottom, top, 0, argument, &saved) == -1);
-  CHECK(arch_context_init(bottom, top, test_arch_context_frame,
+  CHECK(arch_context_init(bottom, top, test_context_entry,
                           argument, 0) == -1);
-  CHECK(arch_context_init(bottom, bottom + 8, test_arch_context_frame,
+  CHECK(arch_context_init(bottom, bottom + 8, test_context_entry,
                           argument, &saved) == -1);
-  CHECK(arch_context_init(top, bottom, test_arch_context_frame,
+  CHECK(arch_context_init(top, bottom, test_context_entry,
                           argument, &saved) == -1);
 }
 
