@@ -16,8 +16,6 @@ extern int exec_app_call(int (*entry)(int argc, char **argv), int argc,
                          char **argv, uintptr_t stack_top);
 extern void exec_app_exit(int status) __attribute__((noreturn));
 
-#define APP_KERNEL_STACK_SIZE 16384u
-static uint8_t app_kernel_stack[APP_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
 void exec_user_exit(int status) __attribute__((noreturn));
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
                           uint32_t code_segment,
@@ -231,7 +229,16 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
     initrd_exec_release(file);
     return -3;
   }
-  gdt_set_kernel_stack((uintptr_t)(app_kernel_stack + sizeof(app_kernel_stack)));
+  uintptr_t kernel_stack_top = process_kernel_stack_top(process);
+  if (!kernel_stack_top || (kernel_stack_top & 0x0Fu) != 0) {
+    process_mark_exited(process, -3);
+    (void)paging_address_space_deactivate(address_space);
+    paging_address_space_destroy(address_space);
+    process_release(process);
+    initrd_exec_release(file);
+    return -3;
+  }
+  gdt_set_kernel_stack(kernel_stack_top);
   int result = exec_app_call(entry, argc, user_argv, user_call_stack);
 
   process_mark_exited(process, result);
