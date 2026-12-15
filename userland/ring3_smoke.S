@@ -1,4 +1,5 @@
 .section .text.start,"ax"
+#define SYS_GETPID 48
 .global _start
 #ifdef __ELF__
 .type _start, @function
@@ -29,7 +30,7 @@ _start:
 
 .normal:
     /* A live Ring 3 task must have a nonzero process identifier. */
-    mov $48, %eax             /* SYS_GETPID */
+    mov $SYS_GETPID, %eax
     int $0x80
     test %eax, %eax
     jz .pid_failed
