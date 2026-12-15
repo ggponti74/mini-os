@@ -1626,11 +1626,8 @@ static uint32_t *context_test_alt_stack;
 static volatile uint32_t context_test_stage;
 
 static void test_context_entry(void *argument) {
-  if ((uintptr_t)argument != 0x87654321u) {
-    context_test_stage = 99;
-    return;
-  }
-  context_test_stage = 1;
+  context_test_stage =
+      (uintptr_t)argument == 0x87654321u ? 1u : 99u;
   arch_context_switch(&context_test_alt_stack, context_test_main_stack);
   context_test_stage = 2;
   arch_context_switch(&context_test_alt_stack, context_test_main_stack);
