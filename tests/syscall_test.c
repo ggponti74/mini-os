@@ -1561,9 +1561,17 @@ static void test_process_identity(void) {
   CHECK(process->exit_status == 23);
   CHECK(process_current() == 0);
   CHECK(process_current_pid() == 0);
+  uint32_t previous_pid = process->pid;
   process_release(process);
   CHECK(process->state == PROCESS_UNUSED);
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == 0);
+
+  process = process_create("next-process", 0);
+  CHECK(process != 0);
+  if (process) {
+    CHECK(process->pid > previous_pid);
+    process_release(process);
+  }
 }
 
 static int32_t test_main(void) {
