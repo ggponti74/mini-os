@@ -158,6 +158,7 @@ int scheduler_wake(process_t *process) {
         scheduler_irq_restore(flags);
         return -1;
     }
+    process->sleep_pending = 0;
     if (process_wake(process) != 0) {
         scheduler_irq_restore(flags);
         return -1;
@@ -192,6 +193,9 @@ int scheduler_block_current(void) {
 }
 
 int scheduler_sleep_current(uint64_t ticks) {
+    if (ticks > 0x7FFFFFFFFFFFFFFFULL) {
+        return -1;
+    }
     if (ticks == 0) {
         return scheduler_running && process_current() ? 0 : -1;
     }
