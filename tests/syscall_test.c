@@ -1730,6 +1730,7 @@ static void timed_sleep_task_b(void *argument) {
 }
 
 static void test_scheduler_timed_sleep(void) {
+  uint64_t saved_timer_ticks = test_timer_ticks;
   scheduler_init();
   timed_sleep_trace_length = 0;
   test_timer_ticks = 200;
@@ -1747,6 +1748,7 @@ static void test_scheduler_timed_sleep(void) {
   CHECK(scheduler_ready_count() == 0);
   CHECK(process_current() == 0);
   scheduler_init();
+  test_timer_ticks = saved_timer_ticks;
 }
 
 static void test_scheduler_block_wakeup(void) {
