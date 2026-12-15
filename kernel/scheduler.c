@@ -12,14 +12,22 @@ static uint32_t scheduler_initial_interrupts_enabled;
 
 static uint32_t scheduler_irq_save(void) {
     uint32_t flags;
+#ifdef SCHEDULER_TEST
+    __asm__ volatile("pushfl; popl %0" : "=r"(flags) : : "memory");
+#else
     __asm__ volatile("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+#endif
     return flags;
 }
 
 static void scheduler_irq_restore(uint32_t flags) {
+#ifndef SCHEDULER_TEST
     if (flags & (1u << 9)) {
         __asm__ volatile("sti" ::: "memory");
     }
+#else
+    (void)flags;
+#endif
 }
 
 static void scheduler_halt(void) __attribute__((noreturn));
@@ -35,9 +43,11 @@ static void scheduler_task_trampoline(void *argument) {
         scheduler_exit(-1);
     }
 
+#ifndef SCHEDULER_TEST
     if (scheduler_initial_interrupts_enabled) {
         __asm__ volatile("sti" ::: "memory");
     }
+#endif
 
     process->task_entry(process->task_argument);
     scheduler_exit(0);
@@ -196,7 +206,11 @@ int scheduler_run(void) {
 
     uint32_t flags = scheduler_irq_save();
     scheduler_running = 1;
+#ifdef SCHEDULER_TEST
+    scheduler_initial_interrupts_enabled = 0;
+#else
     scheduler_initial_interrupts_enabled = (flags & (1u << 9)) != 0;
+#endif
 
     while (ready_count != 0) {
         process_t *next = scheduler_pick_next();
