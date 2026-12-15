@@ -9,6 +9,7 @@
 #include "memory.h"
 #include "memory_layout.h"
 #include "paging.h"
+#include "process.h"
 #include "sys/syscall.h"
 
 extern int exec_app_call(int (*entry)(int argc, char **argv), int argc,
@@ -17,8 +18,6 @@ extern void exec_app_exit(int status) __attribute__((noreturn));
 
 #define APP_KERNEL_STACK_SIZE 16384u
 static uint8_t app_kernel_stack[APP_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
-static paging_address_space_t *running_address_space;
-
 void exec_user_exit(int status) __attribute__((noreturn));
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
                           uint32_t code_segment,
@@ -163,33 +162,37 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
     return -3;
   }
 
-  paging_address_space_t address_space = {0};
-  if (paging_address_space_create(&address_space) != 0) {
-    initrd_exec_release(file);
-    return -3;
+  process_t *process = process_create(path, 0);
+  if (!process) { initrd_exec_release(file); return -3; }
+  paging_address_space_t *address_space = &process->address_space;
+  if (paging_address_space_create(address_space) != 0) {
+    process_release(process); initrd_exec_release(file); return -3;
   }
 
   /* Keep the executable's backing bytes stable until its address space dies. */
   if (paging_address_space_set_readonly_end(
-          &address_space, USER_APP_LOAD_BASE + readonly_end) != 0 ||
-      paging_address_space_set_backing(&address_space, binary_image,
+          address_space, USER_APP_LOAD_BASE + readonly_end) != 0 ||
+      paging_address_space_set_backing(address_space, binary_image,
                                        file_length) != 0) {
-    paging_address_space_destroy(&address_space);
+    paging_address_space_destroy(address_space);
+    process_release(process);
     initrd_exec_release(file);
     return -3;
   }
 
   /* All image pages, including text and rodata, are populated on first use. */
   uintptr_t user_stack_top = 0;
-  if (paging_address_space_create_user_stack(&address_space,
+  if (paging_address_space_create_user_stack(address_space,
                                              &user_stack_top) != 0) {
-    paging_address_space_destroy(&address_space);
+    paging_address_space_destroy(address_space);
+    process_release(process);
     initrd_exec_release(file);
     return -3;
   }
 
-  if (paging_address_space_activate(&address_space) != 0) {
-    paging_address_space_destroy(&address_space);
+  if (paging_address_space_activate(address_space) != 0) {
+    paging_address_space_destroy(address_space);
+    process_release(process);
     initrd_exec_release(file);
     return -3;
   }
@@ -198,8 +201,9 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   uintptr_t user_call_stack = 0;
   if (exec_build_user_arguments(argc, argv, user_stack_top, &user_argv,
                                 &user_call_stack) != 0) {
-    (void)paging_address_space_deactivate(&address_space);
-    paging_address_space_destroy(&address_space);
+    (void)paging_address_space_deactivate(address_space);
+    paging_address_space_destroy(address_space);
+    process_release(process);
     initrd_exec_release(file);
     return -3;
   }
@@ -215,27 +219,34 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
    * Ring 3 uses a private TSS entry stack for interrupts and syscalls. The
    * suspended kernel caller remains on its original stack until SYS_EXIT.
    */
-  running_address_space = &address_space;
+  if (process_set_current(process) != 0) {
+    (void)paging_address_space_deactivate(address_space);
+    paging_address_space_destroy(address_space);
+    process_release(process);
+    initrd_exec_release(file);
+    return -3;
+  }
   gdt_set_kernel_stack((uintptr_t)(app_kernel_stack + sizeof(app_kernel_stack)));
   int result = exec_app_call(entry, argc, user_argv, user_call_stack);
 
-  running_address_space = 0;
-  if (paging_address_space_is_active(&address_space)) {
-    (void)paging_address_space_deactivate(&address_space);
+  process_mark_exited(process, result);
+  if (paging_address_space_is_active(address_space)) {
+    (void)paging_address_space_deactivate(address_space);
   }
   gdt_set_kernel_stack(KERNEL_STACK_TOP);
-  paging_address_space_destroy(&address_space);
-  initrd_exec_release(file);
+  paging_address_space_destroy(address_space);
+  process_release(process);
+    initrd_exec_release(file);
   syscall_reset_app_heap();
   return result;
 }
 
 /* Called from the ring-0 syscall path while running on the TSS kernel stack. */
 void exec_user_exit(int status) {
-  if (running_address_space &&
-      paging_address_space_is_active(running_address_space)) {
-    (void)paging_address_space_deactivate(running_address_space);
-  }
+  process_t *process = process_current();
+  if (process && paging_address_space_is_active(&process->address_space))
+    (void)paging_address_space_deactivate(&process->address_space);
+  if (process) process_mark_exited(process, status);
   syscall_reset_app_heap();
   gdt_set_kernel_stack(KERNEL_STACK_TOP);
   exec_app_exit(status);
@@ -245,8 +256,10 @@ void exec_user_exit(int status) {
 void exec_user_page_fault(uint32_t error_code, uint32_t instruction,
                           uint32_t code_segment,
                           uintptr_t user_stack_pointer) {
-  if ((code_segment & 3u) == 3u && running_address_space &&
-      paging_address_space_is_active(running_address_space)) {
+  process_t *process = process_current();
+  if ((code_segment & 3u) == 3u && process &&
+      process->state == PROCESS_RUNNING &&
+      paging_address_space_is_active(&process->address_space)) {
     if (paging_address_space_resolve_fault(error_code, user_stack_pointer)) {
       return;
     }
@@ -268,8 +281,10 @@ void exec_user_exception(uint32_t vector, uint32_t error_code,
 void exec_user_exception(uint32_t vector, uint32_t error_code,
                          uint32_t instruction, uint32_t code_segment,
                          uintptr_t user_stack_pointer) {
-  if ((code_segment & 3u) == 3u && running_address_space &&
-      paging_address_space_is_active(running_address_space)) {
+  process_t *process = process_current();
+  if ((code_segment & 3u) == 3u && process &&
+      process->state == PROCESS_RUNNING &&
+      paging_address_space_is_active(&process->address_space)) {
     if (vector == 14u &&
         paging_address_space_resolve_fault(error_code, user_stack_pointer)) {
       return;
