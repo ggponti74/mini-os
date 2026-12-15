@@ -253,6 +253,7 @@ void exec_user_exit(int status) {
     (void)paging_address_space_deactivate(&process->address_space);
   }
   if (process) {
+    syscall_process_cleanup(process_slot_index(process));
     process_mark_exited(process, status);
   }
   syscall_reset_app_heap();
