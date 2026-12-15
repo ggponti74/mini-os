@@ -14,6 +14,8 @@ int scheduler_remove(process_t *process);
 int scheduler_block_current(void);
 /* Block the current task until the requested number of PIT ticks elapses. */
 int scheduler_sleep_current(uint64_t ticks);
+/* Wait for a direct child task; returns its PID or -1 on error. */
+int32_t scheduler_waitpid(uint32_t pid, int32_t *exit_status);
 /* Make a blocked task runnable and append it to the ready queue. */
 int scheduler_wake(process_t *process);
 uint32_t scheduler_ready_count(void);
