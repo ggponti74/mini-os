@@ -469,12 +469,14 @@ static int resolve_at_path(int dirfd, const char *path,
 
   uint32_t separator = base_length > 0 &&
                        directory->path[base_length - 1] != '/';
-  if (base_length + separator + path_length >= SYSCALL_PATH_LENGTH) {
+  if (1u + base_length + separator + path_length >=
+      SYSCALL_PATH_LENGTH) {
     return -ENAMETOOLONG;
   }
 
   char combined[SYSCALL_PATH_LENGTH];
   uint32_t offset = 0;
+  combined[offset++] = '/';
   for (uint32_t i = 0; i < base_length; i++) {
     combined[offset++] = directory->path[i];
   }
