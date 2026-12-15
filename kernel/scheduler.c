@@ -246,6 +246,13 @@ int scheduler_run(void) {
     return 0;
 }
 
+/* Called after the PIT has acknowledged its IRQ; safe to switch stacks here. */
+void scheduler_timer_tick(void) {
+    if (scheduler_running && process_current() && ready_count != 0) {
+        (void)scheduler_yield();
+    }
+}
+
 int scheduler_yield(void) {
     if (!scheduler_running || !process_current()) {
         return -1;
