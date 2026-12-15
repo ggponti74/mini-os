@@ -156,9 +156,13 @@ test:
 	@echo Syscall tests require a Linux 32-bit runtime.
 	@exit /b 1
 else
-$(BUILD)/syscall_test: tests/syscall_test.c tests/paging_test_stubs.c \
+$(BUILD)/arch_context_test.o: kernel/arch_context.asm | $(BUILD)
+	$(NASM) -f elf32 $< -o $@
+
+$(BUILD)/syscall_test: tests/syscall_test.c tests/paging_test_stubs.c kernel/arch_context.asm $(BUILD)/arch_context_test.o \
                       kernel/sys/syscall.c kernel/process.c \
-                      kernel/scheduler.c kernel/sys/syscall.h kernel/process.h \
+                      kernel/scheduler.c kernel/arch_context.c kernel/arch_context.h \
+                      kernel/sys/syscall.h kernel/process.h \
                       kernel/scheduler.h kernel/fcntl.h kernel/errno.h \
                       kernel/memory_layout.h \
                       kernel/display.h kernel/fs/initrd.h kernel/fs/vfs.h \
@@ -167,7 +171,8 @@ $(BUILD)/syscall_test: tests/syscall_test.c tests/paging_test_stubs.c \
                       kernel/sys/stat.h | $(BUILD)
 	$(CC) -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin \
 		-nostdlib -static -O0 -Ikernel -Wl,-e,_start -o $@ \
-		kernel/sys/syscall.c kernel/process.c kernel/scheduler.c \
+		$(BUILD)/arch_context_test.o \
+		kernel/sys/syscall.c kernel/process.c kernel/scheduler.c kernel/arch_context.c \
 		tests/paging_test_stubs.c tests/syscall_test.c
 
 test: $(BUILD)/syscall_test

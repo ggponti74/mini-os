@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch_context.h"
 #include "display.h"
 #include "errno.h"
 #include "fs/vfs.h"
@@ -1620,6 +1621,51 @@ static void test_process_identity(void) {
   CHECK(shell_set_current_directory("") == 0);
 }
 
+static uint32_t *context_test_main_stack;
+static uint32_t *context_test_alt_stack;
+static volatile uint32_t context_test_stage;
+
+static void test_context_entry(void *argument) {
+  context_test_stage =
+      (uintptr_t)argument == 0x87654321u ? 1u : 99u;
+  arch_context_switch(&context_test_alt_stack, context_test_main_stack);
+  context_test_stage = 2;
+  arch_context_switch(&context_test_alt_stack, context_test_main_stack);
+  context_test_stage = 3;
+  for (;;) {
+    __asm__ volatile("pause");
+  }
+}
+
+static void test_arch_context_frame(void) {
+  uint8_t stack[256] __attribute__((aligned(16)));
+  uint32_t *saved = 0;
+  void *argument = (void *)(uintptr_t)0x12345678u;
+  uintptr_t bottom = (uintptr_t)stack;
+  uintptr_t top = bottom + sizeof(stack);
+  CHECK(arch_context_init(bottom, top, test_context_entry,
+                          argument, &saved) == 0);
+  CHECK(saved != 0);
+  if (saved) {
+    CHECK(((uintptr_t)saved & 0x0Fu) == 0);
+    CHECK(saved[0] == 0 && saved[1] == 0 &&
+          saved[2] == 0 && saved[3] == 0);
+    CHECK(saved[4] == 0x2u);
+    CHECK(saved[5] != 0);
+    CHECK(saved[6] == (uint32_t)(uintptr_t)test_context_entry);
+    CHECK(saved[7] == (uint32_t)(uintptr_t)argument);
+    CHECK((uintptr_t)saved >= bottom);
+    CHECK((uintptr_t)(saved + 8) <= top);
+  }
+  CHECK(arch_context_init(bottom, top, 0, argument, &saved) == -1);
+  CHECK(arch_context_init(bottom, top, test_context_entry,
+                          argument, 0) == -1);
+  CHECK(arch_context_init(bottom, bottom + 8, test_context_entry,
+                          argument, &saved) == -1);
+  CHECK(arch_context_init(top, bottom, test_context_entry,
+                          argument, &saved) == -1);
+}
+
 static void test_scheduler_ready_queue(void) {
   scheduler_init();
   process_t *first = process_create("scheduler-first", 0);
@@ -1683,6 +1729,7 @@ static int32_t test_main(void) {
   test_timer_ticks = 1234;
 
   test_process_identity();
+  test_arch_context_frame();
   test_scheduler_ready_queue();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
