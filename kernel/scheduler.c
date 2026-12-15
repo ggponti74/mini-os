@@ -394,25 +394,19 @@ int scheduler_mutex_lock(scheduler_mutex_t *mutex) {
     return mutex->owner == current ? 0 : -1;
 }
 
-int scheduler_mutex_unlock(scheduler_mutex_t *mutex) {
-    if (!mutex) return -1;
-    uint32_t flags = scheduler_irq_save();
-    process_t *current = process_current();
-    if (!scheduler_running || !current || mutex->owner != current) {
-        scheduler_irq_restore(flags);
-        return -1;
-    }
-
+/* Caller holds the scheduler interrupt lock. */
+static int scheduler_mutex_unlock_locked(scheduler_mutex_t *mutex,
+                                         process_t *current) {
+    if (!mutex || !current || mutex->owner != current) return -1;
     if (mutex->waiter_count == 0) {
         mutex->owner = 0;
-        scheduler_irq_restore(flags);
         return 0;
     }
 
     process_t *next_owner = mutex->waiters[0];
     if (!next_owner || next_owner->state != PROCESS_BLOCKED ||
+        ready_count >= PROCESS_MAX_COUNT || scheduler_contains(next_owner) ||
         scheduler_wake(next_owner) != 0) {
-        scheduler_irq_restore(flags);
         return -1;
     }
     for (uint32_t i = 1; i < mutex->waiter_count; i++) {
@@ -420,6 +414,121 @@ int scheduler_mutex_unlock(scheduler_mutex_t *mutex) {
     }
     mutex->waiters[--mutex->waiter_count] = 0;
     mutex->owner = next_owner;
+    return 0;
+}
+
+int scheduler_mutex_unlock(scheduler_mutex_t *mutex) {
+    if (!mutex) return -1;
+    uint32_t flags = scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current ||
+        scheduler_mutex_unlock_locked(mutex, current) != 0) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
+void scheduler_condition_init(scheduler_condition_t *condition) {
+    if (!condition) return;
+    uint32_t flags = scheduler_irq_save();
+    condition->waiter_count = 0;
+    for (uint32_t i = 0; i < PROCESS_MAX_COUNT; i++) {
+        condition->waiters[i] = 0;
+    }
+    scheduler_irq_restore(flags);
+}
+
+int scheduler_condition_wait(scheduler_condition_t *condition,
+                             scheduler_mutex_t *mutex) {
+    if (!condition || !mutex) return -1;
+    uint32_t flags = scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current || mutex->owner != current ||
+        condition->waiter_count >= PROCESS_MAX_COUNT) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    /* Validate handoff before changing either wait queue or task state. */
+    if (mutex->waiter_count != 0) {
+        process_t *next_owner = mutex->waiters[0];
+        if (!next_owner || next_owner->state != PROCESS_BLOCKED ||
+            ready_count >= PROCESS_MAX_COUNT ||
+            scheduler_contains(next_owner)) {
+            scheduler_irq_restore(flags);
+            return -1;
+        }
+    }
+
+    condition->waiters[condition->waiter_count++] = current;
+    if (process_mark_blocked(current) != 0) {
+        condition->waiters[--condition->waiter_count] = 0;
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    current->sleep_pending = 0;
+    if (scheduler_mutex_unlock_locked(mutex, current) != 0) {
+        /* The preflight above makes this unreachable absent queue corruption. */
+        scheduler_halt();
+    }
+
+    process_t *next = scheduler_pick_next();
+    if (next) {
+        if (!next->saved_kernel_esp) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, next->saved_kernel_esp);
+    } else {
+        if (!bootstrap_stack_pointer) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
+    }
+
+    scheduler_irq_restore(flags);
+    /* POSIX-style condition waits return with the mutex reacquired. */
+    return scheduler_mutex_lock(mutex);
+}
+
+static int scheduler_condition_wake_one_locked(
+    scheduler_condition_t *condition) {
+    if (!condition || condition->waiter_count == 0) return 0;
+    process_t *waiter = condition->waiters[0];
+    if (!waiter || waiter->state != PROCESS_BLOCKED ||
+        ready_count >= PROCESS_MAX_COUNT || scheduler_contains(waiter) ||
+        scheduler_wake(waiter) != 0) {
+        return -1;
+    }
+    for (uint32_t i = 1; i < condition->waiter_count; i++) {
+        condition->waiters[i - 1] = condition->waiters[i];
+    }
+    condition->waiters[--condition->waiter_count] = 0;
+    return 0;
+}
+
+int scheduler_condition_signal(scheduler_condition_t *condition) {
+    if (!condition) return -1;
+    uint32_t flags = scheduler_irq_save();
+    if (!scheduler_running || !process_current()) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    int result = scheduler_condition_wake_one_locked(condition);
+    scheduler_irq_restore(flags);
+    return result;
+}
+
+int scheduler_condition_broadcast(scheduler_condition_t *condition) {
+    if (!condition) return -1;
+    uint32_t flags = scheduler_irq_save();
+    if (!scheduler_running || !process_current()) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    while (condition->waiter_count != 0) {
+        if (scheduler_condition_wake_one_locked(condition) != 0) {
+            scheduler_irq_restore(flags);
+            return -1;
+        }
+    }
     scheduler_irq_restore(flags);
     return 0;
 }
