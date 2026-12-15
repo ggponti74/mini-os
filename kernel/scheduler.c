@@ -165,11 +165,15 @@ int scheduler_remove(process_t *process) {
 
 int32_t scheduler_spawn(const char *name, process_task_entry_t entry,
                         void *argument) {
-    if (!name || !entry || owned_task_count >= PROCESS_MAX_COUNT) {
+    if (!name || !entry) {
         return -1;
     }
 
     uint32_t flags = scheduler_irq_save();
+    if (owned_task_count >= PROCESS_MAX_COUNT) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
     process_t *process = process_create(name, process_current_pid());
     if (!process) {
         scheduler_irq_restore(flags);
@@ -200,11 +204,17 @@ int32_t scheduler_spawn(const char *name, process_task_entry_t entry,
 }
 
 int scheduler_run(void) {
+    uint32_t flags = scheduler_irq_save();
     if (scheduler_running || process_current()) {
+        scheduler_irq_restore(flags);
         return -1;
     }
-
-    uint32_t flags = scheduler_irq_save();
+    for (uint32_t i = 0; i < ready_count; i++) {
+        if (!ready_queue[i] || !ready_queue[i]->saved_kernel_esp) {
+            scheduler_irq_restore(flags);
+            return -1;
+        }
+    }
     scheduler_running = 1;
 #ifdef SCHEDULER_TEST
     scheduler_initial_interrupts_enabled = 0;
