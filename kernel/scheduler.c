@@ -84,7 +84,7 @@ int scheduler_remove(process_t *process) {
             ready_queue[j - 1] = ready_queue[j];
         }
         ready_queue[--ready_count] = 0;
-        return 0;
+        return process_cancel_ready(process);
     }
     return -1;
 }
