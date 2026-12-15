@@ -163,10 +163,15 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
   }
 
   process_t *process = process_create(path, 0);
-  if (!process) { initrd_exec_release(file); return -3; }
+  if (!process) {
+    initrd_exec_release(file);
+    return -3;
+  }
   paging_address_space_t *address_space = &process->address_space;
   if (paging_address_space_create(address_space) != 0) {
-    process_release(process); initrd_exec_release(file); return -3;
+    process_release(process);
+  initrd_exec_release(file);
+    return -3;
   }
 
   /* Keep the executable's backing bytes stable until its address space dies. */
@@ -244,9 +249,12 @@ int exec_flat_binary(const char *path, int argc, char **argv) {
 /* Called from the ring-0 syscall path while running on the TSS kernel stack. */
 void exec_user_exit(int status) {
   process_t *process = process_current();
-  if (process && paging_address_space_is_active(&process->address_space))
+  if (process && paging_address_space_is_active(&process->address_space)) {
     (void)paging_address_space_deactivate(&process->address_space);
-  if (process) process_mark_exited(process, status);
+  }
+  if (process) {
+    process_mark_exited(process, status);
+  }
   syscall_reset_app_heap();
   gdt_set_kernel_stack(KERNEL_STACK_TOP);
   exec_app_exit(status);
