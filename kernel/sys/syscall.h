@@ -52,6 +52,7 @@
 #define SYS_WRITEV 45
 #define SYS_PREADV 46
 #define SYS_PWRITEV 47
+#define SYS_GETPID 48
 
 #define AT_REMOVEDIR 0x200
 

@@ -306,7 +306,12 @@ void _exit(int status) {
 }
 
 pid_t getpid(void) {
-    return 1;
+    int result = posix_syscall3(SYS_GETPID, 0, 0, 0);
+    if (result < 0) {
+        errno = -result;
+        return (pid_t)-1;
+    }
+    return (pid_t)result;
 }
 
 int kill(pid_t pid, int sig) {

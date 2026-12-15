@@ -6,6 +6,7 @@
 #include "fs/vfs.h"
 #include "memory.h"
 #include "memory_layout.h"
+#include "process.h"
 #include "sys/stat.h"
 #include "sys/syscall.h"
 
@@ -1542,7 +1543,39 @@ static void test_open_creation_umask(void) {
   CHECK(syscall_dispatch(SYS_CLOSE, fd, 0, 0) == 0);
 }
 
+static void test_process_identity(void) {
+  process_t *process = process_create("process-test", 0);
+  CHECK(process != 0);
+  if (!process) return;
+  CHECK(process->state == PROCESS_CREATED);
+  CHECK(process->pid != 0);
+  CHECK(process->parent_pid == 0);
+  CHECK(strings_equal(process->name, "process-test"));
+  CHECK(process_set_current(process) == 0);
+  CHECK(process->state == PROCESS_RUNNING);
+  CHECK(process_current() == process);
+  CHECK(process_current_pid() == process->pid);
+  CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == (int32_t)process->pid);
+  process_mark_exited(process, 23);
+  CHECK(process->state == PROCESS_EXITED);
+  CHECK(process->exit_status == 23);
+  CHECK(process_current() == 0);
+  CHECK(process_current_pid() == 0);
+  uint32_t previous_pid = process->pid;
+  process_release(process);
+  CHECK(process->state == PROCESS_UNUSED);
+  CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == 0);
+
+  process = process_create("next-process", 0);
+  CHECK(process != 0);
+  if (process) {
+    CHECK(process->pid > previous_pid);
+    process_release(process);
+  }
+}
+
 static int32_t test_main(void) {
+  test_process_identity();
   reset_file();
   directory_node.flags = FS_DIRECTORY;
   directory_node.mode = 0700;
