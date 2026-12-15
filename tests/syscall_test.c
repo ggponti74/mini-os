@@ -1741,6 +1741,55 @@ static void test_scheduler_waitpid(void) {
   scheduler_init();
 }
 
+static scheduler_mutex_t test_mutex;
+static char mutex_trace[8];
+static uint32_t mutex_trace_length;
+
+static void mutex_task_a(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  mutex_trace[mutex_trace_length++] = 'A';
+  CHECK(scheduler_yield() == 0);
+  mutex_trace[mutex_trace_length++] = 'C';
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void mutex_task_b(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_trylock(&test_mutex) == 1);
+  mutex_trace[mutex_trace_length++] = 'B';
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  mutex_trace[mutex_trace_length++] = 'D';
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void mutex_task_c(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  mutex_trace[mutex_trace_length++] = 'E';
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void test_scheduler_mutex(void) {
+  scheduler_init();
+  scheduler_mutex_init(&test_mutex);
+  mutex_trace_length = 0;
+  CHECK(scheduler_spawn("mutex-a", mutex_task_a, 0) > 0);
+  CHECK(scheduler_spawn("mutex-b", mutex_task_b, 0) > 0);
+  CHECK(scheduler_spawn("mutex-c", mutex_task_c, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(mutex_trace_length == 5);
+  CHECK(mutex_trace[0] == 'A');
+  CHECK(mutex_trace[1] == 'B');
+  CHECK(mutex_trace[2] == 'C');
+  CHECK(mutex_trace[3] == 'D');
+  CHECK(mutex_trace[4] == 'E');
+  CHECK(test_mutex.owner == 0);
+  CHECK(test_mutex.waiter_count == 0);
+  CHECK(scheduler_mutex_lock(0) == -1);
+  scheduler_init();
+}
+
 static scheduler_semaphore_t test_semaphore;
 static char semaphore_trace[8];
 static uint32_t semaphore_trace_length;
@@ -2020,6 +2069,7 @@ static int32_t test_main(void) {
   test_scheduler_timed_sleep();
   test_scheduler_waitpid();
   test_scheduler_semaphore();
+  test_scheduler_mutex();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();
