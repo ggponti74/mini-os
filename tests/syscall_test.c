@@ -66,6 +66,7 @@ static void test_check_failed(uint32_t line, const char *expression) {
 }
 static uint8_t file_data[256];
 static vfs_node_t file_node;
+static vfs_node_t root_node;
 static vfs_node_t directory_node;
 static vfs_node_t created_node;
 static vfs_node_t directory_nodes[8];
@@ -91,6 +92,7 @@ static int strings_equal(const char *left, const char *right) {
 }
 
 static void reset_file(void) {
+  shell_set_current_directory("");
   for (uint32_t i = 0; i < sizeof(file_data); i++) {
     file_data[i] = 0;
   }
@@ -410,15 +412,16 @@ static void test_open_flags_and_errors(void) {
   CHECK(strings_equal(fchdir_cwd, "/dir"));
   CHECK(syscall_dispatch(SYS_FCHDIR, 0, 0, 0) == -EBADF);
   CHECK(syscall_dispatch(SYS_FCHDIR, 7, 0, 0) == -EBADF);
+  char short_cwd[2] = {0};
+  CHECK(syscall_dispatch(SYS_GETCWD, (uint32_t)short_cwd,
+                         sizeof(short_cwd), 0) == -ERANGE);
+  CHECK(syscall_dispatch(SYS_CHDIR, (uint32_t)"/", 0, 0) == 0);
   int regular_fd = syscall_dispatch(SYS_OPEN, (uint32_t)"renamed",
                                     O_RDONLY, 0);
   CHECK(regular_fd >= 3);
   CHECK(syscall_dispatch(SYS_FCHDIR, regular_fd, 0, 0) == -ENOTDIR);
   CHECK(syscall_dispatch(SYS_CLOSE, regular_fd, 0, 0) == 0);
   CHECK(syscall_dispatch(SYS_CLOSE, directory_fd, 0, 0) == 0);
-  char short_cwd[2] = {0};
-  CHECK(syscall_dispatch(SYS_GETCWD, (uint32_t)short_cwd,
-                         sizeof(short_cwd), 0) == -ERANGE);
 
   int original_fd = syscall_dispatch(SYS_OPEN, (uint32_t)"renamed", O_RDONLY, 0);
   CHECK(original_fd >= 3);
@@ -1596,7 +1599,7 @@ static void test_process_identity(void) {
   char kernel_cwd[128];
   CHECK(shell_get_current_directory(kernel_cwd, sizeof(kernel_cwd)) == 0);
   CHECK(strings_equal(kernel_cwd, "/dir"));
-  CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0022);
+  CHECK(syscall_dispatch(SYS_UMASK, 0022, 0, 0) == 0022);
   CHECK(syscall_dispatch(SYS_FCNTL, 1, F_GETFD, 0) == 0);
   CHECK(syscall_dispatch(SYS_CLOSE, 3, 0, 0) == -EBADF);
 
@@ -1668,6 +1671,9 @@ static void test_scheduler_ready_queue(void) {
 
 static int32_t test_main(void) {
   reset_file();
+  root_node.flags = FS_DIRECTORY;
+  root_node.mode = 0777;
+  fs_root = &root_node;
   directory_node.flags = FS_DIRECTORY;
   directory_node.mode = 0700;
   directory_node.inode = 7;
@@ -1829,20 +1835,55 @@ int shell_get_current_directory(char *buffer, uint32_t size) {
 }
 
 int shell_resolve_path(const char *path, char *resolved, uint32_t size) {
-  uint32_t i = 0;
-  while (path[i]) {
-    if (i + 1 >= size) {
-      return -1;
+  if (!path || !resolved || size == 0) return -1;
+
+  uint32_t length = 0;
+  if (path[0] != '/') {
+    while (test_current_directory[length]) {
+      if (length + 1 >= size) return -1;
+      resolved[length] = test_current_directory[length];
+      length++;
     }
-    resolved[i] = path[i];
-    i++;
   }
-  resolved[i] = '\0';
+  resolved[length] = '\0';
+
+  while (*path) {
+    while (*path == '/') path++;
+    if (!*path) break;
+
+    const char *component = path;
+    uint32_t component_length = 0;
+    while (path[component_length] && path[component_length] != '/') {
+      component_length++;
+    }
+    path += component_length;
+
+    if (component_length == 1 && component[0] == '.') continue;
+    if (component_length == 2 && component[0] == '.' &&
+        component[1] == '.') {
+      if (length) {
+        while (length && resolved[length - 1] != '/') length--;
+        if (length) length--;
+        resolved[length] = '\0';
+      }
+      continue;
+    }
+
+    uint32_t separator = length ? 1u : 0u;
+    if (length + separator + component_length >= size) return -1;
+    if (separator) resolved[length++] = '/';
+    for (uint32_t i = 0; i < component_length; i++) {
+      resolved[length++] = component[i];
+    }
+    resolved[length] = '\0';
+  }
   return 0;
 }
 
 vfs_node_t *vfs_lookup(vfs_node_t *root, const char *path) {
   (void)root;
+  if (!path) return NULL;
+  if (!path[0]) return &root_node;
   if ((strings_equal(path, "dir/file") ||
        strings_equal(path, "/dir/file") ||
        strings_equal(path, "/file")) && file_node.flags != 0) {
