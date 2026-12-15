@@ -287,7 +287,7 @@ void syscall_process_cleanup(uint32_t process_slot) {
     bytes[i] = 0;
   }
   context->umask_value = 0022;
-  context->initialized = 1;
+  context->initialized = 0;
 }
 
 static int32_t app_sbrk(int32_t increment, uint32_t base, uint32_t limit) {
