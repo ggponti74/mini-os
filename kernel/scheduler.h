@@ -20,6 +20,18 @@ int32_t scheduler_waitpid(uint32_t pid, int32_t *exit_status);
 int scheduler_wake(process_t *process);
 uint32_t scheduler_ready_count(void);
 
+/* Counting semaphore with FIFO task waiters. Initialize before publishing it. */
+typedef struct {
+    uint32_t count;
+    process_t *waiters[PROCESS_MAX_COUNT];
+    uint32_t waiter_count;
+} scheduler_semaphore_t;
+
+void scheduler_semaphore_init(scheduler_semaphore_t *semaphore,
+                              uint32_t initial_count);
+int scheduler_semaphore_wait(scheduler_semaphore_t *semaphore);
+int scheduler_semaphore_post(scheduler_semaphore_t *semaphore);
+
 /*
  * Create a kernel task and queue it for execution. Returns its nonzero PID,
  * or -1 on failure. The task receives a private ring-0 stack.
