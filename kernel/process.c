@@ -87,6 +87,13 @@ uint32_t process_current_pid(void) {
     return current_process ? current_process->pid : 0;
 }
 
+uintptr_t process_kernel_stack_top(const process_t *process) {
+    if (!process || process->state == PROCESS_UNUSED) {
+        return 0;
+    }
+    return (uintptr_t)(process->kernel_stack + sizeof(process->kernel_stack));
+}
+
 uint32_t process_slot_index(const process_t *process) {
     if (!process || process->state == PROCESS_UNUSED ||
         process->slot >= PROCESS_MAX_COUNT) {
