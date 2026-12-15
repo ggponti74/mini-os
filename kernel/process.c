@@ -44,12 +44,38 @@ process_t *process_create(const char *name, uint32_t parent_pid) {
 }
 
 int process_set_current(process_t *process) {
-    if (!process || process->state != PROCESS_CREATED || current_process) {
+    if (!process ||
+        (process->state != PROCESS_CREATED &&
+         process->state != PROCESS_READY) ||
+        current_process) {
         return -1;
     }
 
     process->state = PROCESS_RUNNING;
     current_process = process;
+    return 0;
+}
+
+int process_mark_ready(process_t *process) {
+    if (!process ||
+        (process->state != PROCESS_CREATED &&
+         process->state != PROCESS_RUNNING)) {
+        return -1;
+    }
+
+    if (current_process == process) {
+        current_process = 0;
+    }
+    process->state = PROCESS_READY;
+    return 0;
+}
+
+int process_cancel_ready(process_t *process) {
+    if (!process || process->state != PROCESS_READY ||
+        current_process == process) {
+        return -1;
+    }
+    process->state = PROCESS_CREATED;
     return 0;
 }
 
@@ -84,6 +110,7 @@ void process_mark_exited(process_t *process, int32_t status) {
 void process_release(process_t *process) {
     if (!process || process->state == PROCESS_UNUSED ||
         process->state == PROCESS_RUNNING ||
+        process->state == PROCESS_READY ||
         current_process == process) {
         return;
     }

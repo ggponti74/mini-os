@@ -10,6 +10,7 @@
 typedef enum {
     PROCESS_UNUSED = 0,
     PROCESS_CREATED,
+    PROCESS_READY,
     PROCESS_RUNNING,
     PROCESS_EXITED
 } process_state_t;
@@ -32,6 +33,8 @@ typedef struct process {
 
 process_t *process_create(const char *name, uint32_t parent_pid);
 int process_set_current(process_t *process);
+int process_mark_ready(process_t *process);
+int process_cancel_ready(process_t *process);
 process_t *process_current(void);
 uint32_t process_current_pid(void);
 uint32_t process_slot_index(const process_t *process);

@@ -7,6 +7,7 @@
 #include "memory.h"
 #include "memory_layout.h"
 #include "process.h"
+#include "scheduler.h"
 #include "shell.h"
 #include "sys/stat.h"
 #include "sys/syscall.h"
@@ -1616,6 +1617,45 @@ static void test_process_identity(void) {
   CHECK(shell_set_current_directory("") == 0);
 }
 
+static void test_scheduler_ready_queue(void) {
+  scheduler_init();
+  process_t *first = process_create("scheduler-first", 0);
+  process_t *second = process_create("scheduler-second", 0);
+  CHECK(first != 0 && second != 0);
+  if (!first || !second) return;
+
+  CHECK(scheduler_enqueue(first) == 0);
+  CHECK(scheduler_enqueue(first) == -1);
+  CHECK(scheduler_enqueue(second) == 0);
+  CHECK(first->state == PROCESS_READY);
+  CHECK(second->state == PROCESS_READY);
+  CHECK(scheduler_ready_count() == 2);
+
+  CHECK(scheduler_pick_next() == first);
+  CHECK(process_current() == first);
+  CHECK(first->state == PROCESS_RUNNING);
+  CHECK(scheduler_pick_next() == 0);
+  CHECK(scheduler_requeue_current() == 0);
+  CHECK(process_current() == 0);
+  CHECK(first->state == PROCESS_READY);
+
+  CHECK(scheduler_pick_next() == second);
+  CHECK(scheduler_requeue_current() == 0);
+  CHECK(scheduler_pick_next() == first);
+  CHECK(scheduler_ready_count() == 1);
+  process_release(second);
+  CHECK(second->state == PROCESS_READY);
+  CHECK(scheduler_remove(second) == 0);
+  CHECK(scheduler_ready_count() == 0);
+
+  process_mark_exited(first, 0);
+  process_release(first);
+  process_release(second);
+  CHECK(first->state == PROCESS_UNUSED);
+  CHECK(second->state == PROCESS_UNUSED);
+  scheduler_init();
+}
+
 static int32_t test_main(void) {
   reset_file();
   directory_node.flags = FS_DIRECTORY;
@@ -1627,6 +1667,7 @@ static int32_t test_main(void) {
   test_timer_ticks = 1234;
 
   test_process_identity();
+  test_scheduler_ready_queue();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();
