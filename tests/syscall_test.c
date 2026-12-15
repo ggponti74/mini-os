@@ -1558,6 +1558,8 @@ static void test_process_identity(void) {
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == (int32_t)process->pid);
   CHECK(syscall_dispatch(SYS_UMASK, 0077, 0, 0) == 0022);
   CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0077);
+  CHECK(syscall_dispatch(SYS_FCNTL, 1, F_SETFD, FD_CLOEXEC) == 0);
+  CHECK(syscall_dispatch(SYS_FCNTL, 1, F_GETFD, 0) == FD_CLOEXEC);
   const uint32_t heap_base = USER_APP_LOAD_BASE + 0x1000;
   CHECK(syscall_dispatch(SYS_APP_SBRK, 0, heap_base,
                          USER_APP_HEAP_LIMIT) == (int32_t)heap_base);
@@ -1577,6 +1579,7 @@ static void test_process_identity(void) {
   CHECK(process->state == PROCESS_UNUSED);
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == 0);
   CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0022);
+  CHECK(syscall_dispatch(SYS_FCNTL, 1, F_GETFD, 0) == 0);
   CHECK(syscall_dispatch(SYS_CLOSE, 3, 0, 0) == -EBADF);
 
   process = process_create("next-process", 0);
