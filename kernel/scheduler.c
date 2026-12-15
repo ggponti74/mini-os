@@ -67,6 +67,17 @@ void scheduler_init(void) {
     scheduler_irq_restore(flags);
 }
 
+static int scheduler_has_live_tasks(void) {
+    for (uint32_t i = 0; i < owned_task_count; i++) {
+        process_t *process = owned_tasks[i];
+        if (process && process->state != PROCESS_EXITED &&
+            process->state != PROCESS_UNUSED) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 uint32_t scheduler_ready_count(void) {
     return ready_count;
 }
@@ -137,6 +148,44 @@ int scheduler_requeue_current(void) {
     ready_queue[ready_count++] = current;
     scheduler_irq_restore(flags);
     return 0;
+}
+
+int scheduler_wake(process_t *process) {
+    uint32_t flags = scheduler_irq_save();
+    if (!process || process->state != PROCESS_BLOCKED ||
+        ready_count >= PROCESS_MAX_COUNT || scheduler_contains(process)) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    if (process_wake(process) != 0) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    ready_queue[ready_count++] = process;
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
+int scheduler_block_current(void) {
+    uint32_t flags = scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current ||
+        process_mark_blocked(current) != 0) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    process_t *next = scheduler_pick_next();
+    if (next) {
+        if (!next->saved_kernel_esp) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, next->saved_kernel_esp);
+        scheduler_irq_restore(flags);
+        return 0;
+    }
+
+    if (!bootstrap_stack_pointer) scheduler_halt();
+    arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
+    scheduler_halt();
 }
 
 int scheduler_remove(process_t *process) {
@@ -222,7 +271,23 @@ int scheduler_run(void) {
     scheduler_initial_interrupts_enabled = (flags & (1u << 9)) != 0;
 #endif
 
-    while (ready_count != 0) {
+    while (scheduler_has_live_tasks()) {
+        if (ready_count == 0) {
+            /* A blocked task may be awakened by a future device interrupt. */
+            if (!scheduler_initial_interrupts_enabled) {
+                scheduler_running = 0;
+                scheduler_irq_restore(flags);
+                return -1;
+            }
+#ifndef SCHEDULER_TEST
+            __asm__ volatile("sti; hlt; cli" ::: "memory");
+#else
+            scheduler_running = 0;
+            scheduler_irq_restore(flags);
+            return -1;
+#endif
+            continue;
+        }
         process_t *next = scheduler_pick_next();
         if (!next || !next->saved_kernel_esp) {
             scheduler_running = 0;
