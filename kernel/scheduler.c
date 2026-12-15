@@ -1,6 +1,7 @@
 #include "scheduler.h"
 
 #include "arch_context.h"
+#include "hal/timer.h"
 
 static process_t *ready_queue[PROCESS_MAX_COUNT];
 static uint32_t ready_count;
@@ -175,6 +176,7 @@ int scheduler_block_current(void) {
         return -1;
     }
 
+    current->sleep_pending = 0;
     process_t *next = scheduler_pick_next();
     if (next) {
         if (!next->saved_kernel_esp) scheduler_halt();
@@ -185,6 +187,35 @@ int scheduler_block_current(void) {
 
     if (!bootstrap_stack_pointer) scheduler_halt();
     arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
+int scheduler_sleep_current(uint64_t ticks) {
+    if (ticks == 0) {
+        return scheduler_running && process_current() ? 0 : -1;
+    }
+
+    uint32_t flags = scheduler_irq_save();
+    process_t *current = process_current();
+    if (!scheduler_running || !current ||
+        process_mark_blocked(current) != 0) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    current->wake_tick = hal_timer_get_ticks() + ticks;
+    current->sleep_pending = 1;
+
+    process_t *next = scheduler_pick_next();
+    if (next) {
+        if (!next->saved_kernel_esp) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, next->saved_kernel_esp);
+    } else {
+        if (!bootstrap_stack_pointer) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
+    }
+
     scheduler_irq_restore(flags);
     return 0;
 }
@@ -314,7 +345,24 @@ int scheduler_run(void) {
 
 /* Called after the PIT has acknowledged its IRQ; safe to switch stacks here. */
 void scheduler_timer_tick(void) {
-    if (scheduler_running && process_current() && ready_count != 0) {
+    if (!scheduler_running) {
+        return;
+    }
+
+    uint64_t now = hal_timer_get_ticks();
+    for (uint32_t i = 0; i < owned_task_count; i++) {
+        process_t *process = owned_tasks[i];
+        if (!process || process->state != PROCESS_BLOCKED ||
+            !process->sleep_pending) {
+            continue;
+        }
+        if ((int64_t)(now - process->wake_tick) >= 0) {
+            process->sleep_pending = 0;
+            (void)scheduler_wake(process);
+        }
+    }
+
+    if (process_current() && ready_count != 0) {
         (void)scheduler_yield();
     }
 }
