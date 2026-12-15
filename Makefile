@@ -17,6 +17,7 @@ ifeq ($(OS),Windows_NT)
     ISO_COMMAND = powershell -ExecutionPolicy Bypass -File build_iso.ps1 -ImagePath "$(IMAGE)" -OutputPath "$(ISO)"
     INITRD_SOURCE = build_initrd.ps1
     INITRD_COMMAND = powershell -ExecutionPolicy Bypass -File build_initrd.ps1
+    CLEAN_INITRD = if exist initrd.tar del /q initrd.tar
 else
     SHELL := /bin/sh
     MKDIR = mkdir -p $(1)
@@ -32,6 +33,7 @@ else
     QEMU_AUDIO_FLAGS ?= -audiodev pa,id=pcspk -machine pcspk-audiodev=pcspk
     INITRD_SOURCE = build_initrd.sh
     INITRD_COMMAND = bash build_initrd.sh
+    CLEAN_INITRD = rm -f initrd.tar
 endif
 
 BUILD := build
@@ -210,4 +212,5 @@ run-iso: iso
 clean:
 	$(call RM,$(BUILD))
 	$(call RM,$(DIST))
+	$(CLEAN_INITRD)
 	$(MAKE) -C userland clean
