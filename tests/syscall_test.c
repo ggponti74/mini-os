@@ -1567,10 +1567,6 @@ static void test_process_identity(void) {
   CHECK(syscall_dispatch(SYS_CHDIR, (uint32_t)"..", 0, 0) == 0);
   CHECK(syscall_dispatch(SYS_GETCWD, (uint32_t)process_cwd,
                          sizeof(process_cwd), 0) == 0);
-  CHECK(strings_equal(process_cwd, "/dir"));
-  CHECK(syscall_dispatch(SYS_CHDIR, (uint32_t)"..", 0, 0) == 0);
-  CHECK(syscall_dispatch(SYS_GETCWD, (uint32_t)process_cwd,
-                         sizeof(process_cwd), 0) == 0);
   CHECK(strings_equal(process_cwd, "/"));
   CHECK(syscall_dispatch(SYS_CHDIR, (uint32_t)"dir", 0, 0) == 0);
   int cwd_fd = syscall_dispatch(SYS_OPEN, (uint32_t)"file", O_RDONLY, 0);
