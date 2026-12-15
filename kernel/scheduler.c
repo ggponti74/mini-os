@@ -185,7 +185,8 @@ int scheduler_block_current(void) {
 
     if (!bootstrap_stack_pointer) scheduler_halt();
     arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
-    scheduler_halt();
+    scheduler_irq_restore(flags);
+    return 0;
 }
 
 int scheduler_remove(process_t *process) {
