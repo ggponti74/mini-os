@@ -1634,6 +1634,7 @@ static void test_scheduler_ready_queue(void) {
   CHECK(scheduler_pick_next() == first);
   CHECK(process_current() == first);
   CHECK(first->state == PROCESS_RUNNING);
+  CHECK(scheduler_pick_next() == 0);
   CHECK(scheduler_requeue_current() == 0);
   CHECK(process_current() == 0);
   CHECK(first->state == PROCESS_READY);
@@ -1642,6 +1643,8 @@ static void test_scheduler_ready_queue(void) {
   CHECK(scheduler_requeue_current() == 0);
   CHECK(scheduler_pick_next() == first);
   CHECK(scheduler_ready_count() == 1);
+  process_release(second);
+  CHECK(second->state == PROCESS_READY);
   CHECK(scheduler_remove(second) == 0);
   CHECK(scheduler_ready_count() == 0);
 
