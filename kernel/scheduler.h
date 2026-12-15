@@ -34,10 +34,22 @@ typedef struct {
     uint32_t waiter_count;
 } scheduler_mutex_t;
 
+/* Condition variable; waiters must hold the associated mutex when waiting. */
+typedef struct {
+    process_t *waiters[PROCESS_MAX_COUNT];
+    uint32_t waiter_count;
+} scheduler_condition_t;
+
 void scheduler_mutex_init(scheduler_mutex_t *mutex);
 int scheduler_mutex_lock(scheduler_mutex_t *mutex);
 int scheduler_mutex_trylock(scheduler_mutex_t *mutex);
 int scheduler_mutex_unlock(scheduler_mutex_t *mutex);
+
+void scheduler_condition_init(scheduler_condition_t *condition);
+int scheduler_condition_wait(scheduler_condition_t *condition,
+                             scheduler_mutex_t *mutex);
+int scheduler_condition_signal(scheduler_condition_t *condition);
+int scheduler_condition_broadcast(scheduler_condition_t *condition);
 
 void scheduler_semaphore_init(scheduler_semaphore_t *semaphore,
                               uint32_t initial_count);

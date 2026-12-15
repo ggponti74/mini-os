@@ -1743,6 +1743,10 @@ static void test_scheduler_waitpid(void) {
 
 static scheduler_mutex_t test_mutex;
 static char mutex_trace[8];
+static scheduler_condition_t test_condition;
+static int condition_predicate;
+static char condition_trace[16];
+static uint32_t condition_trace_length;
 static uint32_t mutex_trace_length;
 
 static void mutex_task_a(void *argument) {
@@ -1787,6 +1791,101 @@ static void test_scheduler_mutex(void) {
   CHECK(test_mutex.owner == 0);
   CHECK(test_mutex.waiter_count == 0);
   CHECK(scheduler_mutex_lock(0) == -1);
+  scheduler_init();
+}
+
+static void condition_waiter_a(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  condition_trace[condition_trace_length++] = 'A';
+  while (!condition_predicate) {
+    CHECK(scheduler_condition_wait(&test_condition, &test_mutex) == 0);
+  }
+  CHECK(test_mutex.owner == process_current());
+  condition_trace[condition_trace_length++] = 'D';
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void condition_signaler(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  condition_trace[condition_trace_length++] = 'B';
+  condition_predicate = 1;
+  CHECK(scheduler_condition_signal(&test_condition) == 0);
+  condition_trace[condition_trace_length++] = 'C';
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void condition_broadcast_waiter_a(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  condition_trace[condition_trace_length++] = 'A';
+  while (!condition_predicate) {
+    CHECK(scheduler_condition_wait(&test_condition, &test_mutex) == 0);
+  }
+  condition_trace[condition_trace_length++] = 'D';
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void condition_broadcast_waiter_b(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  condition_trace[condition_trace_length++] = 'B';
+  while (!condition_predicate) {
+    CHECK(scheduler_condition_wait(&test_condition, &test_mutex) == 0);
+  }
+  condition_trace[condition_trace_length++] = 'E';
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void condition_broadcaster(void *argument) {
+  (void)argument;
+  CHECK(scheduler_mutex_lock(&test_mutex) == 0);
+  condition_trace[condition_trace_length++] = 'C';
+  condition_predicate = 1;
+  CHECK(scheduler_condition_broadcast(&test_condition) == 0);
+  CHECK(scheduler_mutex_unlock(&test_mutex) == 0);
+}
+
+static void test_scheduler_condition_variables(void) {
+  scheduler_init();
+  scheduler_mutex_init(&test_mutex);
+  scheduler_condition_init(&test_condition);
+  condition_predicate = 0;
+  condition_trace_length = 0;
+  CHECK(scheduler_spawn("cond-waiter", condition_waiter_a, 0) > 0);
+  CHECK(scheduler_spawn("cond-signal", condition_signaler, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(condition_trace_length == 4);
+  CHECK(condition_trace[0] == 'A');
+  CHECK(condition_trace[1] == 'B');
+  CHECK(condition_trace[2] == 'C');
+  CHECK(condition_trace[3] == 'D');
+  CHECK(test_condition.waiter_count == 0);
+  CHECK(test_mutex.owner == 0);
+  CHECK(scheduler_condition_wait(0, &test_mutex) == -1);
+  CHECK(scheduler_condition_signal(0) == -1);
+
+  scheduler_init();
+  scheduler_mutex_init(&test_mutex);
+  scheduler_condition_init(&test_condition);
+  condition_predicate = 0;
+  condition_trace_length = 0;
+  CHECK(scheduler_spawn("cond-broadcast-a",
+                        condition_broadcast_waiter_a, 0) > 0);
+  CHECK(scheduler_spawn("cond-broadcast-b",
+                        condition_broadcast_waiter_b, 0) > 0);
+  CHECK(scheduler_spawn("cond-broadcast",
+                        condition_broadcaster, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(condition_trace_length == 5);
+  CHECK(condition_trace[0] == 'A');
+  CHECK(condition_trace[1] == 'B');
+  CHECK(condition_trace[2] == 'C');
+  CHECK(condition_trace[3] == 'D');
+  CHECK(condition_trace[4] == 'E');
+  CHECK(test_condition.waiter_count == 0);
+  CHECK(test_mutex.owner == 0);
   scheduler_init();
 }
 
@@ -2070,6 +2169,7 @@ static int32_t test_main(void) {
   test_scheduler_waitpid();
   test_scheduler_semaphore();
   test_scheduler_mutex();
+  test_scheduler_condition_variables();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();
