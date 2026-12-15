@@ -81,7 +81,7 @@ static syscall_context_t *syscall_current_context(void) {
       while (cwd[i] && j + 1 < sizeof(context->current_directory)) {
         context->current_directory[j++] = cwd[i++];
       }
-      context->current_directory[j] = '\\0';
+      context->current_directory[j] = '\0';
     }
     context->initialized = 1;
   }
@@ -123,7 +123,7 @@ static int syscall_resolve_path(const char *path, char *resolved,
       length++;
     }
   }
-  resolved[length] = '\\0';
+  resolved[length] = '\0';
 
   while (*path) {
     while (*path == '/') path++;
@@ -140,7 +140,7 @@ static int syscall_resolve_path(const char *path, char *resolved,
       if (length) {
         while (length && resolved[length - 1] != '/') length--;
         if (length) length--;
-        resolved[length] = '\\0';
+        resolved[length] = '\0';
       }
       continue;
     }
@@ -150,7 +150,7 @@ static int syscall_resolve_path(const char *path, char *resolved,
     for (uint32_t i = 0; i < component_length; i++) {
       resolved[length++] = component[i];
     }
-    resolved[length] = '\\0';
+    resolved[length] = '\0';
   }
   return 0;
 }
@@ -167,7 +167,7 @@ static int syscall_set_current_directory(const char *path) {
     syscall_current_context()->current_directory[i] = path[i];
     i++;
   }
-  syscall_current_context()->current_directory[i] = '\\0';
+  syscall_current_context()->current_directory[i] = '\0';
   return 0;
 }
 
@@ -182,7 +182,7 @@ static int syscall_get_current_directory(char *buffer, uint32_t size) {
     if (length + 1 >= size) return -1;
     buffer[length++] = cwd[i];
   }
-  buffer[length] = '\\0';
+  buffer[length] = '\0';
   return 0;
 }
 
