@@ -12,6 +12,8 @@ int scheduler_requeue_current(void);
 int scheduler_remove(process_t *process);
 /* Block the current task; it resumes only after scheduler_wake(). */
 int scheduler_block_current(void);
+/* Block the current task until the requested number of PIT ticks elapses. */
+int scheduler_sleep_current(uint64_t ticks);
 /* Make a blocked task runnable and append it to the ready queue. */
 int scheduler_wake(process_t *process);
 uint32_t scheduler_ready_count(void);
