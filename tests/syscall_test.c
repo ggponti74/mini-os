@@ -1683,6 +1683,50 @@ static void cooperative_task_b(void *argument) {
   cooperative_task_trace[cooperative_task_trace_length++] = 'D';
 }
 
+
+static process_t *blocking_task_a_process;
+static char blocking_task_trace[8];
+static uint32_t blocking_task_trace_length;
+
+static void blocking_task_a(void *argument) {
+  (void)argument;
+  blocking_task_a_process = process_current();
+  blocking_task_trace[blocking_task_trace_length++] = 'A';
+  CHECK(scheduler_block_current() == 0);
+  blocking_task_trace[blocking_task_trace_length++] = 'C';
+}
+
+static void blocking_task_b(void *argument) {
+  (void)argument;
+  blocking_task_trace[blocking_task_trace_length++] = 'B';
+  CHECK(blocking_task_a_process != 0);
+  CHECK(blocking_task_a_process->state == PROCESS_BLOCKED);
+  CHECK(scheduler_wake(blocking_task_a_process) == 0);
+  CHECK(scheduler_wake(blocking_task_a_process) == -1);
+  blocking_task_trace[blocking_task_trace_length++] = 'D';
+}
+
+static void test_scheduler_block_wakeup(void) {
+  scheduler_init();
+  blocking_task_trace_length = 0;
+  for (uint32_t i = 0; i < sizeof(blocking_task_trace); i++) {
+    blocking_task_trace[i] = 0;
+  }
+  int32_t pid_a = scheduler_spawn("blocking-a", blocking_task_a, 0);
+  int32_t pid_b = scheduler_spawn("blocking-b", blocking_task_b, 0);
+  CHECK(pid_a > 0 && pid_b > 0);
+  blocking_task_a_process = 0;
+  CHECK(scheduler_run() == 0);
+  CHECK(blocking_task_trace_length == 4);
+  CHECK(blocking_task_trace[0] == 'A');
+  CHECK(blocking_task_trace[1] == 'B');
+  CHECK(blocking_task_trace[2] == 'D');
+  CHECK(blocking_task_trace[3] == 'C');
+  CHECK(scheduler_ready_count() == 0);
+  CHECK(process_current() == 0);
+  scheduler_init();
+}
+
 static char preempt_task_trace[8];
 static uint32_t preempt_task_trace_length;
 
@@ -1830,6 +1874,7 @@ static int32_t test_main(void) {
   test_scheduler_ready_queue();
   test_cooperative_scheduler_contexts();
   test_timer_preemptive_scheduler();
+  test_scheduler_block_wakeup();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();

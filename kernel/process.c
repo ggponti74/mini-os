@@ -79,6 +79,24 @@ int process_cancel_ready(process_t *process) {
     return 0;
 }
 
+int process_mark_blocked(process_t *process) {
+    if (!process || process->state != PROCESS_RUNNING ||
+        current_process != process) {
+        return -1;
+    }
+    current_process = 0;
+    process->state = PROCESS_BLOCKED;
+    return 0;
+}
+
+int process_wake(process_t *process) {
+    if (!process || process->state != PROCESS_BLOCKED) {
+        return -1;
+    }
+    process->state = PROCESS_READY;
+    return 0;
+}
+
 process_t *process_current(void) {
     return current_process;
 }

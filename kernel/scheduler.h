@@ -10,6 +10,10 @@ int scheduler_enqueue(process_t *process);
 process_t *scheduler_pick_next(void);
 int scheduler_requeue_current(void);
 int scheduler_remove(process_t *process);
+/* Block the current task; it resumes only after scheduler_wake(). */
+int scheduler_block_current(void);
+/* Make a blocked task runnable and append it to the ready queue. */
+int scheduler_wake(process_t *process);
 uint32_t scheduler_ready_count(void);
 
 /*
