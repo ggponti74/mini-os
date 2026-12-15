@@ -3,6 +3,7 @@
 #include "hal/io.h"
 #include "pic.h"
 #include "sys/metrics.h"
+#include "scheduler.h"
 
 #define PIT_INPUT_HZ 1193180
 
@@ -26,6 +27,8 @@ void hal_timer_irq_handler(void) {
     timer_ticks++;
     sys_timer_tick();
     pic_send_eoi(0);
+    /* Switch only after EOI, so the PIC is never left awaiting acknowledgement. */
+    scheduler_timer_tick();
 }
 
 uint64_t hal_timer_get_ticks(void) {
