@@ -60,9 +60,9 @@ ASM_SRCS   := $(wildcard kernel/*.asm kernel/*/*.asm kernel/*/*/*.asm)
 GAS_SRCS   := $(wildcard kernel/*.S kernel/*/*.S kernel/*/*/*.S)
 
 # Generate object paths inside $(BUILD)/
-C_OBJS     := $(patsubst kernel/%.c,$(BUILD)/%.o,$(C_SRCS))
-ASM_OBJS   := $(patsubst kernel/%.asm,$(BUILD)/%.o,$(ASM_SRCS))
-GAS_OBJS   := $(patsubst kernel/%.S,$(BUILD)/%.o,$(GAS_SRCS))
+C_OBJS     := $(patsubst kernel/%.c,$(BUILD)/%.c.o,$(C_SRCS))
+ASM_OBJS   := $(patsubst kernel/%.asm,$(BUILD)/%.asm.o,$(ASM_SRCS))
+GAS_OBJS   := $(patsubst kernel/%.S,$(BUILD)/%.S.o,$(GAS_SRCS))
 
 # Combine all kernel objects
 ALL_OBJS   := $(ASM_OBJS) $(GAS_OBJS) $(C_OBJS)
@@ -71,7 +71,7 @@ CC := gcc
 OBJCOPY := objcopy
 CFLAGS := -m32 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector -c -O2 -Ikernel $(WIN_CFLAGS)
 
-.PHONY: all clean run run-iso iso boot kernel libsys image test newlib-smoke
+.PHONY: all clean run run-iso iso boot kernel libsys image test newlib-smoke check-kernel-objects
 .DEFAULT_GOAL := all
 
 ifeq ($(OS),Windows_NT)
@@ -98,12 +98,12 @@ $(KERNEL_ENTRY_OBJ): $(KERNEL_ENTRY_SRC) | $(BUILD)
 	$(NASM) -f $(NASM_FMT) $(KERNEL_ENTRY_SRC) -o $(KERNEL_ENTRY_OBJ)
 
 # 3. Assemble all kernel/*.asm files
-$(BUILD)/%.o: kernel/%.asm | $(BUILD)
+$(BUILD)/%.asm.o: kernel/%.asm | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(NASM) -f $(NASM_FMT) $< -o $@
 
 # Make initrd_data.o depend on initrd.tar if applicable
-$(BUILD)/fs/initrd_data.o: kernel/fs/initrd_data.S initrd.tar | $(BUILD)
+$(BUILD)/fs/initrd_data.S.o: kernel/fs/initrd_data.S initrd.tar | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
@@ -136,17 +136,23 @@ newlib-smoke:
 endif
 	
 # GCC GNU assembly (.S)
-$(BUILD)/%.o: kernel/%.S | $(BUILD)
+$(BUILD)/%.S.o: kernel/%.S | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
 # C source (.c)
-$(BUILD)/%.o: kernel/%.c | $(BUILD)
+$(BUILD)/%.c.o: kernel/%.c | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
+check-kernel-objects:
+	@if [ "$(words $(ALL_OBJS))" -ne "$(words $(sort $(ALL_OBJS)))" ]; then \
+		echo "Error: duplicate kernel object paths in ALL_OBJS" >&2; \
+		exit 1; \
+	fi
+
 # Explicitly place KERNEL_ENTRY_OBJ FIRST in the linker command line
-kernel: $(KERNEL_ENTRY_OBJ) $(ALL_OBJS) | $(BUILD)
+kernel: check-kernel-objects $(KERNEL_ENTRY_OBJ) $(ALL_OBJS) | $(BUILD)
 	$(CC) -m32 -nostdlib -no-pie $(WIN_LDFLAGS) -Wl,--build-id=none -Wl,-e,stage2_entry -Wl,-Map=$(BUILD)/linker.map -T linker.ld -o $(KERNEL_ELF) $(KERNEL_ENTRY_OBJ) $(ALL_OBJS)
 	$(OBJCOPY) -O binary $(KERNEL_ELF) $(KERNEL_BIN)
 
