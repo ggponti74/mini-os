@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 mkdir -p initrd_root
 echo "Hello from mini-os initrd!" > initrd_root/readme.txt
-echo "timezone -4" > initrd_root/system.cfg
+echo "timezone -5" > initrd_root/system.cfg
 echo "alias copy=cp" >> initrd_root/system.cfg
 echo "alias move=mv" >> initrd_root/system.cfg
 echo "alias del=rm" >> initrd_root/system.cfg
