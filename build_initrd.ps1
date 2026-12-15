@@ -1,6 +1,6 @@
 New-Item -ItemType Directory -Force -Path "initrd_root" | Out-Null
 Set-Content -Encoding Ascii -Path "initrd_root\readme.txt" -Value "Hello from mini-os initrd!"
-Set-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "timezone -4"
+Set-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "timezone -5"
 Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "alias copy=cp"
 Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "alias move=mv"
 Add-Content -Encoding Ascii -Path "initrd_root\system.cfg" -Value "alias del=rm"
