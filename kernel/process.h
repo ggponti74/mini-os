@@ -36,6 +36,8 @@ typedef struct process {
     /* Separate ring-0 continuation stack used by cooperative kernel tasks. */
     uint8_t task_stack[PROCESS_TASK_STACK_SIZE] __attribute__((aligned(16)));
     uint32_t *saved_kernel_esp;
+    uint64_t wake_tick;
+    uint32_t sleep_pending;
     process_task_entry_t task_entry;
     void *task_argument;
     paging_address_space_t address_space;
