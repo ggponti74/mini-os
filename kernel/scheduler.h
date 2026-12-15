@@ -27,6 +27,18 @@ typedef struct {
     uint32_t waiter_count;
 } scheduler_semaphore_t;
 
+/* Non-recursive mutex. The owning task must unlock before it exits. */
+typedef struct {
+    process_t *owner;
+    process_t *waiters[PROCESS_MAX_COUNT];
+    uint32_t waiter_count;
+} scheduler_mutex_t;
+
+void scheduler_mutex_init(scheduler_mutex_t *mutex);
+int scheduler_mutex_lock(scheduler_mutex_t *mutex);
+int scheduler_mutex_trylock(scheduler_mutex_t *mutex);
+int scheduler_mutex_unlock(scheduler_mutex_t *mutex);
+
 void scheduler_semaphore_init(scheduler_semaphore_t *semaphore,
                               uint32_t initial_count);
 int scheduler_semaphore_wait(scheduler_semaphore_t *semaphore);
