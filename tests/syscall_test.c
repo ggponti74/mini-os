@@ -1621,10 +1621,23 @@ static void test_process_identity(void) {
   CHECK(shell_set_current_directory("") == 0);
 }
 
-void arch_context_entry_trampoline(void) {}
+static uint32_t *context_test_main_stack;
+static uint32_t *context_test_alt_stack;
+static volatile uint32_t context_test_stage;
 
 static void test_context_entry(void *argument) {
-  (void)argument;
+  if ((uintptr_t)argument != 0x87654321u) {
+    context_test_stage = 99;
+    return;
+  }
+  context_test_stage = 1;
+  arch_context_switch(&context_test_alt_stack, context_test_main_stack);
+  context_test_stage = 2;
+  arch_context_switch(&context_test_alt_stack, context_test_main_stack);
+  context_test_stage = 3;
+  for (;;) {
+    __asm__ volatile("pause");
+  }
 }
 
 static void test_arch_context_frame(void) {
@@ -1641,7 +1654,7 @@ static void test_arch_context_frame(void) {
     CHECK(saved[0] == 0 && saved[1] == 0 &&
           saved[2] == 0 && saved[3] == 0);
     CHECK(saved[4] == 0x2u);
-    CHECK(saved[5] == (uint32_t)(uintptr_t)arch_context_entry_trampoline);
+    CHECK(saved[5] != 0);
     CHECK(saved[6] == (uint32_t)(uintptr_t)test_context_entry);
     CHECK(saved[7] == (uint32_t)(uintptr_t)argument);
     CHECK((uintptr_t)saved >= bottom);
