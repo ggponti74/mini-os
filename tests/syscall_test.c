@@ -1706,6 +1706,41 @@ static void blocking_task_b(void *argument) {
   blocking_task_trace[blocking_task_trace_length++] = 'D';
 }
 
+static char waitpid_trace[8];
+static uint32_t waitpid_trace_length;
+static int32_t waitpid_child_status;
+
+static void waitpid_child_task(void *argument) {
+  (void)argument;
+  waitpid_trace[waitpid_trace_length++] = 'B';
+  scheduler_exit(37);
+}
+
+static void waitpid_parent_task(void *argument) {
+  (void)argument;
+  waitpid_trace[waitpid_trace_length++] = 'A';
+  int32_t child = scheduler_spawn("waitpid-child", waitpid_child_task, 0);
+  CHECK(child > 0);
+  CHECK(scheduler_waitpid((uint32_t)child, &waitpid_child_status) == child);
+  waitpid_trace[waitpid_trace_length++] = 'C';
+}
+
+static void test_scheduler_waitpid(void) {
+  scheduler_init();
+  waitpid_trace_length = 0;
+  waitpid_child_status = -1;
+  CHECK(scheduler_spawn("waitpid-parent", waitpid_parent_task, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(waitpid_trace_length == 3);
+  CHECK(waitpid_trace[0] == 'A');
+  CHECK(waitpid_trace[1] == 'B');
+  CHECK(waitpid_trace[2] == 'C');
+  CHECK(waitpid_child_status == 37);
+  CHECK(scheduler_ready_count() == 0);
+  CHECK(process_current() == 0);
+  scheduler_init();
+}
+
 static char timed_sleep_trace[8];
 static uint32_t timed_sleep_trace_length;
 
@@ -1921,6 +1956,7 @@ static int32_t test_main(void) {
   test_timer_preemptive_scheduler();
   test_scheduler_block_wakeup();
   test_scheduler_timed_sleep();
+  test_scheduler_waitpid();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();

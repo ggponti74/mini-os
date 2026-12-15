@@ -224,6 +224,66 @@ int scheduler_sleep_current(uint64_t ticks) {
     return 0;
 }
 
+int32_t scheduler_waitpid(uint32_t pid, int32_t *exit_status) {
+    uint32_t flags = scheduler_irq_save();
+    process_t *parent = process_current();
+    if (!scheduler_running || !parent || pid == 0 || pid == parent->pid) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    process_t *child = 0;
+    for (uint32_t i = 0; i < owned_task_count; i++) {
+        process_t *candidate = owned_tasks[i];
+        if (candidate && candidate->pid == pid &&
+            candidate->parent_pid == parent->pid &&
+            candidate->state != PROCESS_UNUSED) {
+            child = candidate;
+            break;
+        }
+    }
+    if (!child || child->wait_claimed) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    child->wait_claimed = 1;
+    if (child->state == PROCESS_EXITED) {
+        if (exit_status) *exit_status = child->exit_status;
+        scheduler_irq_restore(flags);
+        return (int32_t)pid;
+    }
+
+    parent->wait_pending = 1;
+    parent->wait_target_pid = pid;
+    if (process_mark_blocked(parent) != 0) {
+        parent->wait_pending = 0;
+        parent->wait_target_pid = 0;
+        child->wait_claimed = 0;
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+
+    process_t *next = scheduler_pick_next();
+    if (next) {
+        if (!next->saved_kernel_esp) scheduler_halt();
+        arch_context_switch(&parent->saved_kernel_esp, next->saved_kernel_esp);
+    } else {
+        if (!bootstrap_stack_pointer) scheduler_halt();
+        arch_context_switch(&parent->saved_kernel_esp, bootstrap_stack_pointer);
+    }
+
+    parent->wait_pending = 0;
+    parent->wait_target_pid = 0;
+    if (child->state != PROCESS_EXITED) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    if (exit_status) *exit_status = child->exit_status;
+    scheduler_irq_restore(flags);
+    return (int32_t)pid;
+}
+
 int scheduler_remove(process_t *process) {
     uint32_t flags = scheduler_irq_save();
     if (!process) {
@@ -405,6 +465,14 @@ void scheduler_exit(int32_t status) {
     }
 
     process_mark_exited(current, status);
+    for (uint32_t i = 0; i < owned_task_count; i++) {
+        process_t *waiter = owned_tasks[i];
+        if (waiter && waiter->state == PROCESS_BLOCKED &&
+            waiter->wait_pending && waiter->wait_target_pid == current->pid) {
+            (void)scheduler_wake(waiter);
+            break;
+        }
+    }
     process_t *next = scheduler_pick_next();
     if (next) {
         if (!next->saved_kernel_esp) {
