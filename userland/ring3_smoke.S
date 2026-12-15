@@ -28,6 +28,12 @@ _start:
     je .stack_guard_probe
 
 .normal:
+    /* A live Ring 3 task must have a nonzero process identifier. */
+    mov $48, %eax             /* SYS_GETPID */
+    int $0x80
+    test %eax, %eax
+    jz .pid_failed
+
     mov $4, %eax              /* SYS_WRITE */
     mov $1, %ebx              /* stdout */
     call 1f
@@ -36,6 +42,10 @@ _start:
     mov $success_length, %edx
     int $0x80
     xor %eax, %eax
+    ret
+
+.pid_failed:
+    mov $95, %eax
     ret
 
 .io_probe:
@@ -129,7 +139,7 @@ _start:
 
 .section .rodata
 success_message:
-    .ascii "ring3-smoke: demand-loaded text/rodata and syscall return OK\n"
+    .ascii "ring3-smoke: demand-loaded text/rodata, PID, and syscall return OK\n"
 .set success_length, . - success_message
 bad_pointer_message:
     .ascii "ring3-smoke: supervisor pointer rejected OK\n"
