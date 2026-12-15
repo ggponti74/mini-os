@@ -284,6 +284,88 @@ int32_t scheduler_waitpid(uint32_t pid, int32_t *exit_status) {
     return (int32_t)pid;
 }
 
+int scheduler_semaphore_wait(scheduler_semaphore_t *semaphore) {
+    if (!semaphore) {
+        return -1;
+    }
+
+    uint32_t flags = scheduler_irq_save();
+    if (!scheduler_running || !process_current()) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    if (semaphore->count != 0) {
+        semaphore->count--;
+        scheduler_irq_restore(flags);
+        return 0;
+    }
+
+    process_t *current = process_current();
+    if (semaphore->waiter_count >= PROCESS_MAX_COUNT) {
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    semaphore->waiters[semaphore->waiter_count++] = current;
+    if (process_mark_blocked(current) != 0) {
+        semaphore->waiters[--semaphore->waiter_count] = 0;
+        scheduler_irq_restore(flags);
+        return -1;
+    }
+    current->sleep_pending = 0;
+
+    process_t *next = scheduler_pick_next();
+    if (next) {
+        if (!next->saved_kernel_esp) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, next->saved_kernel_esp);
+    } else {
+        if (!bootstrap_stack_pointer) scheduler_halt();
+        arch_context_switch(&current->saved_kernel_esp, bootstrap_stack_pointer);
+    }
+
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
+void scheduler_semaphore_init(scheduler_semaphore_t *semaphore,
+                              uint32_t initial_count) {
+    if (!semaphore) {
+        return;
+    }
+    uint32_t flags = scheduler_irq_save();
+    semaphore->count = initial_count;
+    semaphore->waiter_count = 0;
+    for (uint32_t i = 0; i < PROCESS_MAX_COUNT; i++) {
+        semaphore->waiters[i] = 0;
+    }
+    scheduler_irq_restore(flags);
+}
+
+int scheduler_semaphore_post(scheduler_semaphore_t *semaphore) {
+    if (!semaphore) {
+        return -1;
+    }
+    uint32_t flags = scheduler_irq_save();
+    if (semaphore->waiter_count != 0) {
+        process_t *waiter = semaphore->waiters[0];
+        if (!waiter || scheduler_wake(waiter) != 0) {
+            scheduler_irq_restore(flags);
+            return -1;
+        }
+        for (uint32_t i = 1; i < semaphore->waiter_count; i++) {
+            semaphore->waiters[i - 1] = semaphore->waiters[i];
+        }
+        semaphore->waiters[--semaphore->waiter_count] = 0;
+    } else {
+        if (semaphore->count == 0xFFFFFFFFu) {
+            scheduler_irq_restore(flags);
+            return -1;
+        }
+        semaphore->count++;
+    }
+    scheduler_irq_restore(flags);
+    return 0;
+}
+
 int scheduler_remove(process_t *process) {
     uint32_t flags = scheduler_irq_save();
     if (!process) {
