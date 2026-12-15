@@ -1683,6 +1683,50 @@ static void cooperative_task_b(void *argument) {
   cooperative_task_trace[cooperative_task_trace_length++] = 'D';
 }
 
+static char preempt_task_trace[8];
+static uint32_t preempt_task_trace_length;
+
+static void preempt_task_a(void *argument) {
+  (void)argument;
+  preempt_task_trace[preempt_task_trace_length++] = 'A';
+  scheduler_timer_tick();
+  preempt_task_trace[preempt_task_trace_length++] = 'C';
+  scheduler_timer_tick();
+  preempt_task_trace[preempt_task_trace_length++] = 'E';
+  scheduler_timer_tick();
+}
+
+static void preempt_task_b(void *argument) {
+  (void)argument;
+  preempt_task_trace[preempt_task_trace_length++] = 'B';
+  scheduler_timer_tick();
+  preempt_task_trace[preempt_task_trace_length++] = 'D';
+  scheduler_timer_tick();
+  preempt_task_trace[preempt_task_trace_length++] = 'F';
+}
+
+static void test_timer_preemptive_scheduler(void) {
+  scheduler_init();
+  preempt_task_trace_length = 0;
+  for (uint32_t i = 0; i < sizeof(preempt_task_trace); i++) {
+    preempt_task_trace[i] = 0;
+  }
+
+  CHECK(scheduler_spawn("preempt-a", preempt_task_a, 0) > 0);
+  CHECK(scheduler_spawn("preempt-b", preempt_task_b, 0) > 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(preempt_task_trace_length == 6);
+  CHECK(preempt_task_trace[0] == 'A');
+  CHECK(preempt_task_trace[1] == 'B');
+  CHECK(preempt_task_trace[2] == 'C');
+  CHECK(preempt_task_trace[3] == 'D');
+  CHECK(preempt_task_trace[4] == 'E');
+  CHECK(preempt_task_trace[5] == 'F');
+  CHECK(scheduler_ready_count() == 0);
+  CHECK(process_current() == 0);
+  scheduler_init();
+}
+
 static void test_cooperative_scheduler_contexts(void) {
   scheduler_init();
   cooperative_task_trace_length = 0;
@@ -1785,6 +1829,7 @@ static int32_t test_main(void) {
   test_arch_context_frame();
   test_scheduler_ready_queue();
   test_cooperative_scheduler_contexts();
+  test_timer_preemptive_scheduler();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();
