@@ -157,14 +157,15 @@ test:
 	@exit /b 1
 else
 $(BUILD)/syscall_test: tests/syscall_test.c kernel/sys/syscall.c kernel/process.c \
-                      kernel/sys/syscall.h kernel/process.h kernel/fcntl.h kernel/errno.h \
+                      kernel/scheduler.c kernel/sys/syscall.h kernel/process.h \
+                      kernel/scheduler.h kernel/fcntl.h kernel/errno.h \
                       kernel/memory_layout.h \
                       kernel/display.h kernel/fs/initrd.h kernel/fs/vfs.h \
                       kernel/keyboard.h kernel/memory.h kernel/shell.h \
                       kernel/rtc.h kernel/io.h kernel/sys/stat.h | $(BUILD)
 	$(CC) -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin \
 		-nostdlib -static -O0 -Ikernel -Wl,-e,_start -o $@ \
-		kernel/sys/syscall.c kernel/process.c tests/syscall_test.c
+		kernel/sys/syscall.c kernel/process.c kernel/scheduler.c tests/syscall_test.c
 
 test: $(BUILD)/syscall_test
 	./$(BUILD)/syscall_test
