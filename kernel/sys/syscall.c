@@ -10,6 +10,7 @@
 #include "../memory.h"
 #include "../memory_layout.h"
 #include "../paging.h"
+#include "../process.h"
 #include "../shell.h"
 #include "../errno.h"
 #include "syscall.h"
@@ -610,6 +611,9 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
   }
   if (number == SYS_EXIT) {
     return (int32_t)arg1;
+  }
+  if (number == SYS_GETPID) {
+    return (int32_t)process_current_pid();
   }
   if (number == SYS_OPEN) {
     return open_file((const char *)arg1, arg2, arg3);
