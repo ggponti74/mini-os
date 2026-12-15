@@ -159,7 +159,7 @@ else
 $(BUILD)/arch_context_test.o: kernel/arch_context.asm | $(BUILD)
 	$(NASM) -f elf32 $< -o $@
 
-$(BUILD)/syscall_test: tests/syscall_test.c tests/paging_test_stubs.c kernel/arch_context.asm \
+$(BUILD)/syscall_test: tests/syscall_test.c tests/paging_test_stubs.c kernel/arch_context.asm $(BUILD)/arch_context_test.o \
                       kernel/sys/syscall.c kernel/process.c \
                       kernel/scheduler.c kernel/arch_context.c kernel/arch_context.h \
                       kernel/sys/syscall.h kernel/process.h \
