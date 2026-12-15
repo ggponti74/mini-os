@@ -172,6 +172,28 @@ void syscall_reset_app_heap(void) {
   app_heap_initialized = 0;
 }
 
+void syscall_process_cleanup(uint32_t process_slot) {
+  if (process_slot >= PROCESS_MAX_COUNT) {
+    return;
+  }
+
+  syscall_context_t *context = &process_syscall_contexts[process_slot];
+  for (uint32_t fd = 0; fd < SYSCALL_FD_COUNT; fd++) {
+    syscall_fd_t *descriptor = &context->descriptors[fd];
+    if (descriptor->used && descriptor->file &&
+        descriptor->file->references > 0) {
+      descriptor->file->references--;
+    }
+  }
+
+  uint8_t *bytes = (uint8_t *)context;
+  for (uint32_t i = 0; i < sizeof(*context); i++) {
+    bytes[i] = 0;
+  }
+  context->process_umask = 0022;
+  context->initialized = 1;
+}
+
 static int32_t app_sbrk(int32_t increment, uint32_t base, uint32_t limit) {
   if (!app_heap_initialized) {
     if (base < USER_APP_LOAD_BASE || base > USER_APP_HEAP_LIMIT ||
