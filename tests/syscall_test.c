@@ -1666,6 +1666,59 @@ static void test_arch_context_frame(void) {
                           argument, &saved) == -1);
 }
 
+static char cooperative_task_trace[8];
+static uint32_t cooperative_task_trace_length;
+
+static void cooperative_task_a(void *argument) {
+  (void)argument;
+  cooperative_task_trace[cooperative_task_trace_length++] = 'A';
+  CHECK(scheduler_yield() == 0);
+  cooperative_task_trace[cooperative_task_trace_length++] = 'C';
+}
+
+static void cooperative_task_b(void *argument) {
+  (void)argument;
+  cooperative_task_trace[cooperative_task_trace_length++] = 'B';
+  CHECK(scheduler_yield() == 0);
+  cooperative_task_trace[cooperative_task_trace_length++] = 'D';
+}
+
+static void test_cooperative_scheduler_contexts(void) {
+  scheduler_init();
+  cooperative_task_trace_length = 0;
+  for (uint32_t i = 0; i < sizeof(cooperative_task_trace); i++) {
+    cooperative_task_trace[i] = 0;
+  }
+
+  int32_t first_pid = scheduler_spawn("cooperative-a",
+                                     cooperative_task_a, 0);
+  int32_t second_pid = scheduler_spawn("cooperative-b",
+                                      cooperative_task_b, 0);
+  CHECK(first_pid > 0);
+  CHECK(second_pid > 0 && second_pid != first_pid);
+  CHECK(scheduler_ready_count() == 2);
+  CHECK(process_current() == 0);
+  CHECK(scheduler_run() == 0);
+  CHECK(cooperative_task_trace_length == 4);
+  CHECK(cooperative_task_trace[0] == 'A');
+  CHECK(cooperative_task_trace[1] == 'B');
+  CHECK(cooperative_task_trace[2] == 'C');
+  CHECK(cooperative_task_trace[3] == 'D');
+  CHECK(scheduler_ready_count() == 0);
+  CHECK(process_current() == 0);
+
+  /* Completed task descriptors and stacks are reclaimed after switching
+     back to the bootstrap continuation, never while still on their stacks. */
+  int32_t next_pid = scheduler_spawn("cooperative-reuse",
+                                     cooperative_task_a, 0);
+  CHECK(next_pid > second_pid);
+  CHECK(scheduler_run() == 0);
+  CHECK(cooperative_task_trace_length == 6);
+  CHECK(cooperative_task_trace[4] == 'A');
+  CHECK(cooperative_task_trace[5] == 'C');
+  scheduler_init();
+}
+
 static void test_scheduler_ready_queue(void) {
   scheduler_init();
   process_t *first = process_create("scheduler-first", 0);
@@ -1731,6 +1784,7 @@ static int32_t test_main(void) {
   test_process_identity();
   test_arch_context_frame();
   test_scheduler_ready_queue();
+  test_cooperative_scheduler_contexts();
   test_standard_descriptor_fcntl();
   test_descriptor_table_exhaustion();
   test_open_create_when_descriptor_table_is_full();
