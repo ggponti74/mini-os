@@ -7,6 +7,7 @@
 #include "memory.h"
 #include "memory_layout.h"
 #include "process.h"
+#include "shell.h"
 #include "sys/stat.h"
 #include "sys/syscall.h"
 
