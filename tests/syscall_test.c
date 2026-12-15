@@ -1629,6 +1629,16 @@ static void test_scheduler_ready_queue(void) {
   CHECK(scheduler_enqueue(second) == 0);
   CHECK(first->state == PROCESS_READY);
   CHECK(second->state == PROCESS_READY);
+  uintptr_t first_stack_top = process_kernel_stack_top(first);
+  uintptr_t second_stack_top = process_kernel_stack_top(second);
+  CHECK(first_stack_top != 0 && second_stack_top != 0);
+  CHECK((first_stack_top & 0x0Fu) == 0);
+  CHECK((second_stack_top & 0x0Fu) == 0);
+  CHECK(first_stack_top != second_stack_top);
+  CHECK(first_stack_top - PROCESS_KERNEL_STACK_SIZE >=
+        (uintptr_t)first->kernel_stack);
+  CHECK(second_stack_top - PROCESS_KERNEL_STACK_SIZE >=
+        (uintptr_t)second->kernel_stack);
   CHECK(scheduler_ready_count() == 2);
 
   CHECK(scheduler_pick_next() == first);
