@@ -7,6 +7,7 @@
 #include "memory.h"
 #include "memory_layout.h"
 #include "process.h"
+#include "shell.h"
 #include "sys/stat.h"
 #include "sys/syscall.h"
 
@@ -1544,6 +1545,7 @@ static void test_open_creation_umask(void) {
 }
 
 static void test_process_identity(void) {
+  CHECK(shell_set_current_directory("dir") == 0);
   process_t *process = process_create("process-test", 0);
   CHECK(process != 0);
   if (!process) return;
@@ -1558,6 +1560,18 @@ static void test_process_identity(void) {
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == (int32_t)process->pid);
   CHECK(syscall_dispatch(SYS_UMASK, 0077, 0, 0) == 0022);
   CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0077);
+  char process_cwd[128];
+  CHECK(syscall_dispatch(SYS_GETCWD, (uint32_t)process_cwd,
+                         sizeof(process_cwd), 0) == 0);
+  CHECK(strings_equal(process_cwd, "/dir"));
+  CHECK(syscall_dispatch(SYS_CHDIR, (uint32_t)"..", 0, 0) == 0);
+  CHECK(syscall_dispatch(SYS_GETCWD, (uint32_t)process_cwd,
+                         sizeof(process_cwd), 0) == 0);
+  CHECK(strings_equal(process_cwd, "/"));
+  CHECK(syscall_dispatch(SYS_CHDIR, (uint32_t)"dir", 0, 0) == 0);
+  int cwd_fd = syscall_dispatch(SYS_OPEN, (uint32_t)"file", O_RDONLY, 0);
+  CHECK(cwd_fd == 3);
+  CHECK(syscall_dispatch(SYS_CLOSE, cwd_fd, 0, 0) == 0);
   CHECK(syscall_dispatch(SYS_FCNTL, 1, F_SETFD, FD_CLOEXEC) == 0);
   CHECK(syscall_dispatch(SYS_FCNTL, 1, F_GETFD, 0) == FD_CLOEXEC);
   const uint32_t heap_base = USER_APP_LOAD_BASE + 0x1000;
@@ -1578,6 +1592,9 @@ static void test_process_identity(void) {
   process_release(process);
   CHECK(process->state == PROCESS_UNUSED);
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == 0);
+  char kernel_cwd[128];
+  CHECK(shell_get_current_directory(kernel_cwd, sizeof(kernel_cwd)) == 0);
+  CHECK(strings_equal(kernel_cwd, "/dir"));
   CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0022);
   CHECK(syscall_dispatch(SYS_FCNTL, 1, F_GETFD, 0) == 0);
   CHECK(syscall_dispatch(SYS_CLOSE, 3, 0, 0) == -EBADF);
@@ -1587,12 +1604,16 @@ static void test_process_identity(void) {
   if (process) {
     CHECK(process->pid > previous_pid);
     CHECK(process_set_current(process) == 0);
+    CHECK(syscall_dispatch(SYS_GETCWD, (uint32_t)process_cwd,
+                           sizeof(process_cwd), 0) == 0);
+    CHECK(strings_equal(process_cwd, "/dir"));
     CHECK(syscall_dispatch(SYS_APP_SBRK, 0, heap_base,
                            USER_APP_HEAP_LIMIT) == (int32_t)heap_base);
     syscall_process_cleanup(process_slot_index(process));
     process_mark_exited(process, 0);
     process_release(process);
   }
+  CHECK(shell_set_current_directory("") == 0);
 }
 
 static int32_t test_main(void) {

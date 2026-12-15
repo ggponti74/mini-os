@@ -49,6 +49,7 @@ typedef struct {
   uint32_t heap_limit;
   uint8_t heap_initialized;
   uint32_t umask_value;
+  char current_directory[SYSCALL_PATH_LENGTH];
   uint8_t initialized;
 } syscall_context_t;
 
@@ -71,7 +72,17 @@ static syscall_context_t *syscall_current_context(void) {
 
   syscall_context_t *context = &process_syscall_contexts[slot];
   if (!context->initialized) {
+    char cwd[SYSCALL_PATH_LENGTH];
     context->umask_value = 0022;
+    if (shell_get_current_directory(cwd, sizeof(cwd)) == 0) {
+      uint32_t i = 0;
+      while (cwd[i] == '/') i++;
+      uint32_t j = 0;
+      while (cwd[i] && j + 1 < sizeof(context->current_directory)) {
+        context->current_directory[j++] = cwd[i++];
+      }
+      context->current_directory[j] = '\0';
+    }
     context->initialized = 1;
   }
   return context;
@@ -89,6 +100,91 @@ static syscall_context_t *syscall_current_context(void) {
 #define app_heap_limit (syscall_current_context()->heap_limit)
 #define app_heap_initialized (syscall_current_context()->heap_initialized)
 #define process_umask (syscall_current_context()->umask_value)
+ 
+/*
+ * Resolve application paths against the calling process's current directory.
+ * The kernel shell retains its existing directory implementation; each user
+ * process gets an independent normalized path in its syscall context.
+ */
+static int syscall_resolve_path(const char *path, char *resolved,
+                               uint32_t size) {
+  process_t *process = process_current();
+  if (!process) {
+    return shell_resolve_path(path, resolved, size);
+  }
+  if (!path || !resolved || size == 0) return -1;
+
+  uint32_t length = 0;
+  syscall_context_t *context = syscall_current_context();
+  if (path[0] != '/') {
+    while (context->current_directory[length]) {
+      if (length + 1 >= size) return -1;
+      resolved[length] = context->current_directory[length];
+      length++;
+    }
+  }
+  resolved[length] = '\0';
+
+  while (*path) {
+    while (*path == '/') path++;
+    if (!*path) break;
+    const char *component = path;
+    uint32_t component_length = 0;
+    while (path[component_length] && path[component_length] != '/') {
+      component_length++;
+    }
+    path += component_length;
+    if (component_length == 1 && component[0] == '.') continue;
+    if (component_length == 2 && component[0] == '.' &&
+        component[1] == '.') {
+      if (length) {
+        while (length && resolved[length - 1] != '/') length--;
+        if (length) length--;
+        resolved[length] = '\0';
+      }
+      continue;
+    }
+    uint32_t separator = length ? 1u : 0u;
+    if (length + separator + component_length >= size) return -1;
+    if (separator) resolved[length++] = '/';
+    for (uint32_t i = 0; i < component_length; i++) {
+      resolved[length++] = component[i];
+    }
+    resolved[length] = '\0';
+  }
+  return 0;
+}
+
+static int syscall_set_current_directory(const char *path) {
+  process_t *process = process_current();
+  if (!process) return shell_set_current_directory(path);
+  if (!path) return -1;
+  uint32_t i = 0;
+  while (path[i]) {
+    if (i + 1 >= sizeof(syscall_current_context()->current_directory)) {
+      return -1;
+    }
+    syscall_current_context()->current_directory[i] = path[i];
+    i++;
+  }
+  syscall_current_context()->current_directory[i] = '\0';
+  return 0;
+}
+
+static int syscall_get_current_directory(char *buffer, uint32_t size) {
+  process_t *process = process_current();
+  if (!process) return shell_get_current_directory(buffer, size);
+  if (!buffer || size < 2) return -1;
+  uint32_t length = 0;
+  buffer[length++] = '/';
+  const char *cwd = syscall_current_context()->current_directory;
+  for (uint32_t i = 0; cwd[i]; i++) {
+    if (length + 1 >= size) return -1;
+    buffer[length++] = cwd[i];
+  }
+  buffer[length] = '\0';
+  return 0;
+}
 
 typedef struct { int32_t tv_sec; int32_t tv_nsec; } syscall_timespec_t;
 typedef struct { int32_t tv_sec; int32_t tv_usec; } syscall_timeval_t;
@@ -250,7 +346,7 @@ static int open_file(const char *path, uint32_t flags, uint32_t mode) {
   }
 
   char resolved_path[SYSCALL_PATH_LENGTH];
-  if (shell_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
+  if (syscall_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
     return -ENOENT;
   }
   uint32_t resolved_length = 0;
@@ -350,7 +446,7 @@ static int resolve_at_path(int dirfd, const char *path,
   if (path_length == SYSCALL_PATH_LENGTH) return -ENAMETOOLONG;
 
   if (path[0] == '/' || dirfd == AT_FDCWD) {
-    return shell_resolve_path(path, resolved_path,
+    return syscall_resolve_path(path, resolved_path,
                               SYSCALL_PATH_LENGTH) == 0
                ? 0 : -ENAMETOOLONG;
   }
@@ -373,12 +469,14 @@ static int resolve_at_path(int dirfd, const char *path,
 
   uint32_t separator = base_length > 0 &&
                        directory->path[base_length - 1] != '/';
-  if (base_length + separator + path_length >= SYSCALL_PATH_LENGTH) {
+  if (1u + base_length + separator + path_length >=
+      SYSCALL_PATH_LENGTH) {
     return -ENAMETOOLONG;
   }
 
   char combined[SYSCALL_PATH_LENGTH];
   uint32_t offset = 0;
+  combined[offset++] = '/';
   for (uint32_t i = 0; i < base_length; i++) {
     combined[offset++] = directory->path[i];
   }
@@ -387,7 +485,7 @@ static int resolve_at_path(int dirfd, const char *path,
     combined[offset + i] = path[i];
   }
 
-  return shell_resolve_path(combined, resolved_path,
+  return syscall_resolve_path(combined, resolved_path,
                             SYSCALL_PATH_LENGTH) == 0
              ? 0 : -ENAMETOOLONG;
 }
@@ -843,7 +941,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!path[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
+    if (syscall_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
     vfs_node_t *node = vfs_lookup(fs_root, resolved_path);
@@ -989,7 +1087,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -1008,7 +1106,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -1030,7 +1128,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -1055,7 +1153,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -1084,8 +1182,8 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0] || !arg2 || !((const char *)arg2)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, old_path, sizeof(old_path)) != 0 ||
-        shell_resolve_path((const char *)arg2, new_path, sizeof(new_path)) != 0) {
+    if (syscall_resolve_path((const char *)arg1, old_path, sizeof(old_path)) != 0 ||
+        syscall_resolve_path((const char *)arg2, new_path, sizeof(new_path)) != 0) {
       return -ENAMETOOLONG;
     }
     if (!vfs_lookup(fs_root, old_path)) {
@@ -1102,7 +1200,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -1126,7 +1224,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -1137,7 +1235,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!(directory->mode & S_IXUSR)) {
       return -EACCES;
     }
-    if (shell_set_current_directory(resolved_path) != 0) {
+    if (syscall_set_current_directory(resolved_path) != 0) {
       return -ENAMETOOLONG;
     }
     return 0;
@@ -1154,7 +1252,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!(file->node->mode & S_IXUSR)) {
       return -EACCES;
     }
-    if (shell_set_current_directory(file->path) != 0) {
+    if (syscall_set_current_directory(file->path) != 0) {
       return -ENAMETOOLONG;
     }
     return 0;
@@ -1165,7 +1263,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!buffer || size == 0) {
       return -EINVAL;
     }
-    if (shell_get_current_directory(buffer, size) != 0) {
+    if (syscall_get_current_directory(buffer, size) != 0) {
       return -ERANGE;
     }
     return 0;
