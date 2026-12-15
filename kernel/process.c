@@ -70,6 +70,15 @@ int process_mark_ready(process_t *process) {
     return 0;
 }
 
+int process_cancel_ready(process_t *process) {
+    if (!process || process->state != PROCESS_READY ||
+        current_process == process) {
+        return -1;
+    }
+    process->state = PROCESS_CREATED;
+    return 0;
+}
+
 process_t *process_current(void) {
     return current_process;
 }
@@ -101,6 +110,7 @@ void process_mark_exited(process_t *process, int32_t status) {
 void process_release(process_t *process) {
     if (!process || process->state == PROCESS_UNUSED ||
         process->state == PROCESS_RUNNING ||
+        process->state == PROCESS_READY ||
         current_process == process) {
         return;
     }
