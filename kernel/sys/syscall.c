@@ -37,23 +37,23 @@ typedef struct {
 } syscall_fd_t;
 
 typedef struct {
-  syscall_fd_t descriptors[SYSCALL_FD_COUNT];
-  uint8_t standard_descriptor_flags[3];
-  syscall_open_file_t open_files[SYSCALL_FD_COUNT];
-  uint8_t stdin_line[STDIN_LINE_CAPACITY];
-  uint32_t stdin_line_length;
-  uint32_t stdin_line_offset;
-  uint8_t stdin_line_ready;
-  uint32_t app_heap_base;
-  uint32_t app_heap_break;
-  uint32_t app_heap_limit;
-  uint8_t app_heap_initialized;
-  uint32_t process_umask;
+  syscall_fd_t fd_table[SYSCALL_FD_COUNT];
+  uint8_t stdio_fd_flags[3];
+  syscall_open_file_t file_table[SYSCALL_FD_COUNT];
+  uint8_t stdin_buffer[STDIN_LINE_CAPACITY];
+  uint32_t stdin_length;
+  uint32_t stdin_offset;
+  uint8_t stdin_ready;
+  uint32_t heap_base;
+  uint32_t heap_break;
+  uint32_t heap_limit;
+  uint8_t heap_initialized;
+  uint32_t umask_value;
   uint8_t initialized;
 } syscall_context_t;
 
 static syscall_context_t kernel_syscall_context = {
-    .process_umask = 0022,
+    .umask_value = 0022,
     .initialized = 1
 };
 static syscall_context_t process_syscall_contexts[PROCESS_MAX_COUNT];
@@ -71,24 +71,24 @@ static syscall_context_t *syscall_current_context(void) {
 
   syscall_context_t *context = &process_syscall_contexts[slot];
   if (!context->initialized) {
-    context->process_umask = 0022;
+    context->umask_value = 0022;
     context->initialized = 1;
   }
   return context;
 }
 
-#define descriptors (syscall_current_context()->descriptors)
-#define standard_descriptor_flags (syscall_current_context()->standard_descriptor_flags)
-#define open_files (syscall_current_context()->open_files)
-#define stdin_line (syscall_current_context()->stdin_line)
-#define stdin_line_length (syscall_current_context()->stdin_line_length)
-#define stdin_line_offset (syscall_current_context()->stdin_line_offset)
-#define stdin_line_ready (syscall_current_context()->stdin_line_ready)
-#define app_heap_base (syscall_current_context()->app_heap_base)
-#define app_heap_break (syscall_current_context()->app_heap_break)
-#define app_heap_limit (syscall_current_context()->app_heap_limit)
-#define app_heap_initialized (syscall_current_context()->app_heap_initialized)
-#define process_umask (syscall_current_context()->process_umask)
+#define descriptors (syscall_current_context()->fd_table)
+#define standard_descriptor_flags (syscall_current_context()->stdio_fd_flags)
+#define open_files (syscall_current_context()->file_table)
+#define stdin_line (syscall_current_context()->stdin_buffer)
+#define stdin_line_length (syscall_current_context()->stdin_length)
+#define stdin_line_offset (syscall_current_context()->stdin_offset)
+#define stdin_line_ready (syscall_current_context()->stdin_ready)
+#define app_heap_base (syscall_current_context()->heap_base)
+#define app_heap_break (syscall_current_context()->heap_break)
+#define app_heap_limit (syscall_current_context()->heap_limit)
+#define app_heap_initialized (syscall_current_context()->heap_initialized)
+#define process_umask (syscall_current_context()->umask_value)
 
 typedef struct { int32_t tv_sec; int32_t tv_nsec; } syscall_timespec_t;
 typedef struct { int32_t tv_sec; int32_t tv_usec; } syscall_timeval_t;
@@ -179,7 +179,7 @@ void syscall_process_cleanup(uint32_t process_slot) {
 
   syscall_context_t *context = &process_syscall_contexts[process_slot];
   for (uint32_t fd = 0; fd < SYSCALL_FD_COUNT; fd++) {
-    syscall_fd_t *descriptor = &context->descriptors[fd];
+    syscall_fd_t *descriptor = &context->fd_table[fd];
     if (descriptor->used && descriptor->file &&
         descriptor->file->references > 0) {
       descriptor->file->references--;
@@ -190,7 +190,7 @@ void syscall_process_cleanup(uint32_t process_slot) {
   for (uint32_t i = 0; i < sizeof(*context); i++) {
     bytes[i] = 0;
   }
-  context->process_umask = 0022;
+  context->umask_value = 0022;
   context->initialized = 1;
 }
 
