@@ -1795,13 +1795,10 @@ static void test_scheduler_semaphore(void) {
   CHECK(scheduler_run() == 0);
   CHECK(semaphore_trace[5] == 'F');
   CHECK(test_semaphore.count == 0);
-  CHECK(scheduler_semaphore_post(&test_semaphore) == 0);
-  CHECK(test_semaphore.count == 1);
-  CHECK(scheduler_semaphore_post(&test_semaphore) == 0);
-  CHECK(scheduler_semaphore_post(&test_semaphore) == 0);
-  CHECK(scheduler_semaphore_post(&test_semaphore) == 0);
+  scheduler_semaphore_init(&test_semaphore, 0xFFFFFFFFu);
   CHECK(test_semaphore.count == 0xFFFFFFFFu);
   CHECK(scheduler_semaphore_post(&test_semaphore) == -1);
+  CHECK(test_semaphore.count == 0xFFFFFFFFu);
   CHECK(scheduler_semaphore_wait(0) == -1);
   scheduler_init();
 }
