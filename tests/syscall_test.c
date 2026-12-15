@@ -1556,6 +1556,9 @@ static void test_process_identity(void) {
   CHECK(process_current() == process);
   CHECK(process_current_pid() == process->pid);
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == (int32_t)process->pid);
+  CHECK(syscall_dispatch(SYS_UMASK, 0077, 0, 0) == 0022);
+  CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0077);
+  syscall_process_cleanup(process_slot_index(process));
   process_mark_exited(process, 23);
   CHECK(process->state == PROCESS_EXITED);
   CHECK(process->exit_status == 23);
@@ -1565,6 +1568,7 @@ static void test_process_identity(void) {
   process_release(process);
   CHECK(process->state == PROCESS_UNUSED);
   CHECK(syscall_dispatch(SYS_GETPID, 0, 0, 0) == 0);
+  CHECK(syscall_dispatch(SYS_UMASK, 0, 0, 0) == 0022);
 
   process = process_create("next-process", 0);
   CHECK(process != 0);
