@@ -26,8 +26,17 @@ if [[ ! -f Makefile ]]; then
         --enable-newlib-io-long-long
 fi
 
-make -j"$JOBS"
-make install
+if command -v make >/dev/null 2>&1; then
+    MAKE_CMD=make
+elif command -v mingw32-make >/dev/null 2>&1; then
+    MAKE_CMD=mingw32-make
+else
+    echo "GNU Make (make or mingw32-make) is required on PATH." >&2
+    exit 1
+fi
+
+"$MAKE_CMD" -j"$JOBS"
+"$MAKE_CMD" install
 
 test -f "$PREFIX/i686-elf/include/time.h"
 test -f "$PREFIX/i686-elf/lib/libc.a"
