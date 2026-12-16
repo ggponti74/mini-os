@@ -13,6 +13,12 @@ Copy-Item -Path "build\ring3-smoke" -Destination "initrd_root\ring3-smoke"
 if (Test-Path "build\newlib-smoke") {
     Copy-Item -Path "build\newlib-smoke" -Destination "initrd_root\newlib-smoke"
 }
+if (Test-Path "build\busybox") {
+    Copy-Item -Path "build\busybox" -Destination "initrd_root\busybox"
+}
+if (Test-Path "build\busybox-1.37.0\LICENSE") {
+    Copy-Item -Path "build\busybox-1.37.0\LICENSE" -Destination "initrd_root\BUSYBOX-LICENSE"
+}
 Copy-Item -Path "LICENSE" -Destination "initrd_root\LICENSE"
 
 # Using tar.exe available natively in modern Windows
