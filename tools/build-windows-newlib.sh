@@ -17,7 +17,7 @@ mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
 if [[ ! -f Makefile ]]; then
-    "$SOURCE_DIR/configure" \
+    bash "$SOURCE_DIR/configure" \
         --target=i686-elf \
         "--prefix=$PREFIX" \
         --disable-nls \
