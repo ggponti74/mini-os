@@ -41,6 +41,9 @@ jobs:
           grub-mkrescue --version
           qemu-system-i386 --version | head -n 1
 
+      - name: Check kernel object uniqueness
+        run: make check-kernel-objects
+
       - name: Run syscall unit tests
         run: make test
 

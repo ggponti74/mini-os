@@ -31,6 +31,7 @@ ifeq ($(OS),Windows_NT)
     ISO_COMMAND = powershell -ExecutionPolicy Bypass -File build_iso.ps1 -ImagePath "$(IMAGE)" -OutputPath "$(ISO)"
     INITRD_SOURCE = build_initrd.ps1
     INITRD_COMMAND = powershell -ExecutionPolicy Bypass -File build_initrd.ps1
+    CLEAN_INITRD = if exist initrd.tar del /q initrd.tar
 else
     SHELL := /bin/sh
     MKDIR = mkdir -p $(1)
@@ -48,6 +49,7 @@ else
     QEMU_AUDIO_FLAGS ?= -audiodev pa,id=pcspk -machine pcspk-audiodev=pcspk
     INITRD_SOURCE = build_initrd.sh
     INITRD_COMMAND = bash build_initrd.sh
+    CLEAN_INITRD = rm -f initrd.tar
 endif
 
 BUILD := build
@@ -74,16 +76,16 @@ ASM_SRCS   := $(wildcard kernel/*.asm kernel/*/*.asm kernel/*/*/*.asm)
 GAS_SRCS   := $(wildcard kernel/*.S kernel/*/*.S kernel/*/*/*.S)
 
 # Generate object paths inside $(BUILD)/
-C_OBJS     := $(patsubst kernel/%.c,$(BUILD)/%.o,$(C_SRCS))
-ASM_OBJS   := $(patsubst kernel/%.asm,$(BUILD)/%.o,$(ASM_SRCS))
-GAS_OBJS   := $(patsubst kernel/%.S,$(BUILD)/%.o,$(GAS_SRCS))
+C_OBJS     := $(patsubst kernel/%.c,$(BUILD)/%.c.o,$(C_SRCS))
+ASM_OBJS   := $(patsubst kernel/%.asm,$(BUILD)/%.asm.o,$(ASM_SRCS))
+GAS_OBJS   := $(patsubst kernel/%.S,$(BUILD)/%.S.o,$(GAS_SRCS))
 
 # Combine all kernel objects
 ALL_OBJS   := $(ASM_OBJS) $(GAS_OBJS) $(C_OBJS)
 NASM := nasm
 CFLAGS := -m32 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector -c -O2 -Ikernel $(WIN_CFLAGS)
 
-.PHONY: all clean run run-iso iso boot kernel libsys image test newlib-smoke
+.PHONY: all clean run run-iso iso boot kernel libsys image test newlib-smoke busybox check-kernel-objects
 .DEFAULT_GOAL := all
 
 ifeq ($(OS),Windows_NT)
@@ -110,14 +112,20 @@ $(KERNEL_ENTRY_OBJ): $(KERNEL_ENTRY_SRC) | $(BUILD)
 	$(NASM) -f $(NASM_FMT) $(KERNEL_ENTRY_SRC) -o $(KERNEL_ENTRY_OBJ)
 
 # 3. Assemble all kernel/*.asm files
-$(BUILD)/%.o: kernel/%.asm | $(BUILD)
+$(BUILD)/%.asm.o: kernel/%.asm | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(NASM) -f $(NASM_FMT) $< -o $@
 
 # Make initrd_data.o depend on initrd.tar if applicable
-$(BUILD)/fs/initrd_data.o: kernel/fs/initrd_data.S initrd.tar | $(BUILD)
+$(BUILD)/fs/initrd_data.S.o: kernel/fs/initrd_data.S initrd.tar | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
+
+$(BUILD)/ring3-smoke: userland/Makefile userland/flat.ld userland/ring3_smoke.S | $(BUILD)
+	$(MAKE) -C userland ring3-smoke
+
+$(BUILD)/demo: userland/Makefile userland/flat.ld userland/demo.S | $(BUILD)
+	$(MAKE) -C userland demo
 
 $(BUILD)/edit: userland/Makefile userland/libsys/apps/editor.c \
                  userland/libsys/apps/editor.h \
@@ -127,32 +135,43 @@ $(BUILD)/edit: userland/Makefile userland/libsys/apps/editor.c \
                  userland/flat.ld | $(BUILD)
 	$(MAKE) -C userland edit
 
-INITRD_OPTIONAL_APPS := $(wildcard $(BUILD)/newlib-smoke)
+INITRD_OPTIONAL_APPS := $(wildcard $(BUILD)/newlib-smoke $(BUILD)/busybox)
 
-initrd.tar: $(BUILD)/edit $(INITRD_OPTIONAL_APPS) $(INITRD_SOURCE) bin/demo music.cfg
+initrd.tar: $(BUILD)/edit $(BUILD)/ring3-smoke $(BUILD)/demo $(INITRD_OPTIONAL_APPS) $(INITRD_SOURCE) music.cfg
 	$(INITRD_COMMAND)
 
 ifeq ($(OS),Windows_NT)
 newlib-smoke:
 	powershell -ExecutionPolicy Bypass -File tools/build-windows.ps1 -Target newlib-smoke
+busybox:
+	powershell -ExecutionPolicy Bypass -File tools/build-windows.ps1 -Target busybox
 else
 newlib-smoke:
 	$(MAKE) -C userland newlib-smoke
 	$(MAKE) -B initrd.tar
+busybox:
+	bash userland/ports/busybox/build.sh
+	$(MAKE) -B initrd.tar
 endif
-	
+
 # GCC GNU assembly (.S)
-$(BUILD)/%.o: kernel/%.S | $(BUILD)
+$(BUILD)/%.S.o: kernel/%.S | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
 # C source (.c)
-$(BUILD)/%.o: kernel/%.c | $(BUILD)
+$(BUILD)/%.c.o: kernel/%.c | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
+check-kernel-objects:
+	@if [ "$(words $(ALL_OBJS))" -ne "$(words $(sort $(ALL_OBJS)))" ]; then \
+		echo "Error: duplicate kernel object paths in ALL_OBJS" >&2; \
+		exit 1; \
+	fi
+
 # Explicitly place KERNEL_ENTRY_OBJ FIRST in the linker command line
-kernel: $(KERNEL_ENTRY_OBJ) $(ALL_OBJS) | $(BUILD)
+kernel: check-kernel-objects $(KERNEL_ENTRY_OBJ) $(ALL_OBJS) | $(BUILD)
 	$(CC) -m32 -nostdlib -no-pie $(WIN_LDFLAGS) -Wl,--build-id=none -Wl,-e,stage2_entry -Wl,-Map=$(BUILD)/linker.map -T linker.ld -o $(KERNEL_ELF) $(KERNEL_ENTRY_OBJ) $(ALL_OBJS)
 	$(OBJCOPY) -O binary $(KERNEL_ELF) $(KERNEL_BIN)
 
@@ -164,15 +183,24 @@ test:
 	@echo Syscall tests require a Linux 32-bit runtime.
 	@exit /b 1
 else
-$(BUILD)/syscall_test: tests/syscall_test.c kernel/sys/syscall.c \
-                      kernel/sys/syscall.h kernel/fcntl.h kernel/errno.h \
+$(BUILD)/arch_context_test.o: kernel/arch_context.asm | $(BUILD)
+	$(NASM) -f elf32 $< -o $@
+
+$(BUILD)/syscall_test: tests/syscall_test.c tests/paging_test_stubs.c kernel/arch_context.asm $(BUILD)/arch_context_test.o \
+                      kernel/sys/syscall.c kernel/process.c \
+                      kernel/scheduler.c kernel/arch_context.c kernel/arch_context.h \
+                      kernel/sys/syscall.h kernel/process.h \
+                      kernel/scheduler.h kernel/fcntl.h kernel/errno.h \
                       kernel/memory_layout.h \
                       kernel/display.h kernel/fs/initrd.h kernel/fs/vfs.h \
                       kernel/keyboard.h kernel/memory.h kernel/shell.h \
-                      kernel/rtc.h kernel/io.h kernel/sys/stat.h | $(BUILD)
+                      kernel/rtc.h kernel/io.h kernel/paging.h \
+                      kernel/sys/stat.h | $(BUILD)
 	$(CC) -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin \
-		-nostdlib -static -O0 -Ikernel -Wl,-e,_start -o $@ \
-		kernel/sys/syscall.c tests/syscall_test.c
+		-DSCHEDULER_TEST -nostdlib -static -O0 -Ikernel -Wl,-e,_start -o $@ \
+		$(BUILD)/arch_context_test.o \
+		kernel/sys/syscall.c kernel/process.c kernel/scheduler.c kernel/arch_context.c \
+		tests/paging_test_stubs.c tests/syscall_test.c
 
 test: $(BUILD)/syscall_test
 	./$(BUILD)/syscall_test
@@ -182,7 +210,7 @@ endif
 image: boot kernel | $(DIST)
 	$(call CONCAT,$(BOOT_BIN),$(KERNEL_BIN),$(IMAGE))
 	$(call PAD_IMAGE,$(IMAGE))
-	
+
 ifeq ($(OS),Windows_NT)
 ifeq ($(WINDOWS_CROSS_BUILD),1)
 iso: image | $(DIST)
@@ -205,8 +233,9 @@ run: image
 # Run ISO image in CD-ROM mode
 run-iso: iso
 	$(QEMU) $(QEMU_ISO_FLAGS) $(QEMU_NET_FLAGS) $(QEMU_AUDIO_FLAGS) $(QEMU_DEBUG_FLAGS)
-	
+
 clean:
 	$(call RM,$(BUILD))
 	$(call RM,$(DIST))
+	$(CLEAN_INITRD)
 	$(MAKE) -C userland clean

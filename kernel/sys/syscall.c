@@ -9,6 +9,8 @@
 #include "../rtc.h"
 #include "../memory.h"
 #include "../memory_layout.h"
+#include "../paging.h"
+#include "../process.h"
 #include "../shell.h"
 #include "../errno.h"
 #include "syscall.h"
@@ -34,17 +36,155 @@ typedef struct {
   uint8_t flags;
 } syscall_fd_t;
 
-static syscall_fd_t descriptors[SYSCALL_FD_COUNT];
-static syscall_open_file_t open_files[SYSCALL_FD_COUNT];
-static uint8_t stdin_line[STDIN_LINE_CAPACITY];
-static uint32_t stdin_line_length;
-static uint32_t stdin_line_offset;
-static uint8_t stdin_line_ready;
-static uint32_t app_heap_base;
-static uint32_t app_heap_break;
-static uint32_t app_heap_limit;
-static uint8_t app_heap_initialized;
-static uint32_t process_umask = 0022;
+typedef struct {
+  syscall_fd_t fd_table[SYSCALL_FD_COUNT];
+  uint8_t stdio_fd_flags[3];
+  syscall_open_file_t file_table[SYSCALL_FD_COUNT];
+  uint8_t stdin_buffer[STDIN_LINE_CAPACITY];
+  uint32_t stdin_length;
+  uint32_t stdin_offset;
+  uint8_t stdin_ready;
+  uint32_t heap_base;
+  uint32_t heap_break;
+  uint32_t heap_limit;
+  uint8_t heap_initialized;
+  uint32_t umask_value;
+  char current_directory[SYSCALL_PATH_LENGTH];
+  uint8_t initialized;
+} syscall_context_t;
+
+static syscall_context_t kernel_syscall_context = {
+    .umask_value = 0022,
+    .initialized = 1
+};
+static syscall_context_t process_syscall_contexts[PROCESS_MAX_COUNT];
+
+static syscall_context_t *syscall_current_context(void) {
+  process_t *process = process_current();
+  if (!process) {
+    return &kernel_syscall_context;
+  }
+
+  uint32_t slot = process_slot_index(process);
+  if (slot >= PROCESS_MAX_COUNT) {
+    return &kernel_syscall_context;
+  }
+
+  syscall_context_t *context = &process_syscall_contexts[slot];
+  if (!context->initialized) {
+    char cwd[SYSCALL_PATH_LENGTH];
+    context->umask_value = 0022;
+    if (shell_get_current_directory(cwd, sizeof(cwd)) == 0) {
+      uint32_t i = 0;
+      while (cwd[i] == '/') i++;
+      uint32_t j = 0;
+      while (cwd[i] && j + 1 < sizeof(context->current_directory)) {
+        context->current_directory[j++] = cwd[i++];
+      }
+      context->current_directory[j] = '\0';
+    }
+    context->initialized = 1;
+  }
+  return context;
+}
+
+#define descriptors (syscall_current_context()->fd_table)
+#define standard_descriptor_flags (syscall_current_context()->stdio_fd_flags)
+#define open_files (syscall_current_context()->file_table)
+#define stdin_line (syscall_current_context()->stdin_buffer)
+#define stdin_line_length (syscall_current_context()->stdin_length)
+#define stdin_line_offset (syscall_current_context()->stdin_offset)
+#define stdin_line_ready (syscall_current_context()->stdin_ready)
+#define app_heap_base (syscall_current_context()->heap_base)
+#define app_heap_break (syscall_current_context()->heap_break)
+#define app_heap_limit (syscall_current_context()->heap_limit)
+#define app_heap_initialized (syscall_current_context()->heap_initialized)
+#define process_umask (syscall_current_context()->umask_value)
+ 
+/*
+ * Resolve application paths against the calling process's current directory.
+ * The kernel shell retains its existing directory implementation; each user
+ * process gets an independent normalized path in its syscall context.
+ */
+static int syscall_resolve_path(const char *path, char *resolved,
+                               uint32_t size) {
+  process_t *process = process_current();
+  if (!process) {
+    return shell_resolve_path(path, resolved, size);
+  }
+  if (!path || !resolved || size == 0) return -1;
+
+  uint32_t length = 0;
+  syscall_context_t *context = syscall_current_context();
+  if (path[0] != '/') {
+    while (context->current_directory[length]) {
+      if (length + 1 >= size) return -1;
+      resolved[length] = context->current_directory[length];
+      length++;
+    }
+  }
+  resolved[length] = '\0';
+
+  while (*path) {
+    while (*path == '/') path++;
+    if (!*path) break;
+    const char *component = path;
+    uint32_t component_length = 0;
+    while (path[component_length] && path[component_length] != '/') {
+      component_length++;
+    }
+    path += component_length;
+    if (component_length == 1 && component[0] == '.') continue;
+    if (component_length == 2 && component[0] == '.' &&
+        component[1] == '.') {
+      if (length) {
+        while (length && resolved[length - 1] != '/') length--;
+        if (length) length--;
+        resolved[length] = '\0';
+      }
+      continue;
+    }
+    uint32_t separator = length ? 1u : 0u;
+    if (length + separator + component_length >= size) return -1;
+    if (separator) resolved[length++] = '/';
+    for (uint32_t i = 0; i < component_length; i++) {
+      resolved[length++] = component[i];
+    }
+    resolved[length] = '\0';
+  }
+  return 0;
+}
+
+static int syscall_set_current_directory(const char *path) {
+  process_t *process = process_current();
+  if (!process) return shell_set_current_directory(path);
+  if (!path) return -1;
+  uint32_t i = 0;
+  while (path[i]) {
+    if (i + 1 >= sizeof(syscall_current_context()->current_directory)) {
+      return -1;
+    }
+    syscall_current_context()->current_directory[i] = path[i];
+    i++;
+  }
+  syscall_current_context()->current_directory[i] = '\0';
+  return 0;
+}
+
+static int syscall_get_current_directory(char *buffer, uint32_t size) {
+  process_t *process = process_current();
+  if (!process) return shell_get_current_directory(buffer, size);
+  if (!buffer || size < 2) return -1;
+  uint32_t length = 0;
+  buffer[length++] = '/';
+  const char *cwd = syscall_current_context()->current_directory;
+  for (uint32_t i = 0; cwd[i]; i++) {
+    if (length + 1 >= size) return -1;
+    buffer[length++] = cwd[i];
+  }
+  buffer[length] = '\0';
+  return 0;
+}
 
 typedef struct { int32_t tv_sec; int32_t tv_nsec; } syscall_timespec_t;
 typedef struct { int32_t tv_sec; int32_t tv_usec; } syscall_timeval_t;
@@ -128,6 +268,28 @@ void syscall_reset_app_heap(void) {
   app_heap_initialized = 0;
 }
 
+void syscall_process_cleanup(uint32_t process_slot) {
+  if (process_slot >= PROCESS_MAX_COUNT) {
+    return;
+  }
+
+  syscall_context_t *context = &process_syscall_contexts[process_slot];
+  for (uint32_t fd = 0; fd < SYSCALL_FD_COUNT; fd++) {
+    syscall_fd_t *descriptor = &context->fd_table[fd];
+    if (descriptor->used && descriptor->file &&
+        descriptor->file->references > 0) {
+      descriptor->file->references--;
+    }
+  }
+
+  uint8_t *bytes = (uint8_t *)context;
+  for (uint32_t i = 0; i < sizeof(*context); i++) {
+    bytes[i] = 0;
+  }
+  context->umask_value = 0022;
+  context->initialized = 0;
+}
+
 static int32_t app_sbrk(int32_t increment, uint32_t base, uint32_t limit) {
   if (!app_heap_initialized) {
     if (base < USER_APP_LOAD_BASE || base > USER_APP_HEAP_LIMIT ||
@@ -162,7 +324,7 @@ static int32_t app_sbrk(int32_t increment, uint32_t base, uint32_t limit) {
 static int open_file(const char *path, uint32_t flags, uint32_t mode) {
   uint32_t access_mode = flags & O_ACCMODE;
   uint32_t supported_flags = O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND |
-                                O_EXCL | O_DIRECTORY;
+                                O_EXCL | O_DIRECTORY | O_CLOEXEC;
   if ((flags & ~supported_flags) != 0 || access_mode == 3 ||
       ((flags & O_TRUNC) && access_mode == O_RDONLY) ||
       ((flags & O_DIRECTORY) && (flags & O_CREAT))) {
@@ -184,7 +346,7 @@ static int open_file(const char *path, uint32_t flags, uint32_t mode) {
   }
 
   char resolved_path[SYSCALL_PATH_LENGTH];
-  if (shell_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
+  if (syscall_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
     return -ENOENT;
   }
   uint32_t resolved_length = 0;
@@ -197,6 +359,18 @@ static int open_file(const char *path, uint32_t flags, uint32_t mode) {
   }
   vfs_node_t *node = vfs_lookup(fs_root, resolved_path);
   int created = 0;
+  if (!node && (flags & OPEN_CREAT)) {
+    int descriptor_available = 0;
+    for (int fd = 3; fd < SYSCALL_FD_COUNT; fd++) {
+      if (!descriptors[fd].used) {
+        descriptor_available = 1;
+        break;
+      }
+    }
+    if (!descriptor_available) {
+      return -EMFILE;
+    }
+  }
   if (node && (flags & O_CREAT) && (flags & O_EXCL)) {
     return -EEXIST;
   }
@@ -248,7 +422,7 @@ static int open_file(const char *path, uint32_t flags, uint32_t mode) {
       file->references = 1;
       descriptors[fd].file = file;
       descriptors[fd].used = 1;
-      descriptors[fd].flags = 0;
+      descriptors[fd].flags = (flags & O_CLOEXEC) ? FD_CLOEXEC : 0;
       if (flags & O_TRUNC) {
         node->length = 0;
         file->offset = 0;
@@ -272,7 +446,7 @@ static int resolve_at_path(int dirfd, const char *path,
   if (path_length == SYSCALL_PATH_LENGTH) return -ENAMETOOLONG;
 
   if (path[0] == '/' || dirfd == AT_FDCWD) {
-    return shell_resolve_path(path, resolved_path,
+    return syscall_resolve_path(path, resolved_path,
                               SYSCALL_PATH_LENGTH) == 0
                ? 0 : -ENAMETOOLONG;
   }
@@ -295,12 +469,14 @@ static int resolve_at_path(int dirfd, const char *path,
 
   uint32_t separator = base_length > 0 &&
                        directory->path[base_length - 1] != '/';
-  if (base_length + separator + path_length >= SYSCALL_PATH_LENGTH) {
+  if (1u + base_length + separator + path_length >=
+      SYSCALL_PATH_LENGTH) {
     return -ENAMETOOLONG;
   }
 
   char combined[SYSCALL_PATH_LENGTH];
   uint32_t offset = 0;
+  combined[offset++] = '/';
   for (uint32_t i = 0; i < base_length; i++) {
     combined[offset++] = directory->path[i];
   }
@@ -309,7 +485,7 @@ static int resolve_at_path(int dirfd, const char *path,
     combined[offset + i] = path[i];
   }
 
-  return shell_resolve_path(combined, resolved_path,
+  return syscall_resolve_path(combined, resolved_path,
                             SYSCALL_PATH_LENGTH) == 0
              ? 0 : -ENAMETOOLONG;
 }
@@ -406,15 +582,17 @@ static int32_t syscall_positional_vector_io(uint32_t operation, int fd,
   uint32_t syscall_number = operation == SYS_PREADV ? SYS_PREAD : SYS_PWRITE;
   for (int i = 0; i < vector_count; i++) {
     if (vectors[i].length == 0) continue;
-    syscall_positional_io_t request;
-    request.offset = offset + transferred;
-    request.count = vectors[i].length;
-    int32_t result = syscall_dispatch(syscall_number, (uint32_t)fd,
-                                      (uint32_t)vectors[i].base,
-                                      (uint32_t)&request);
-    if (result < 0) return transferred > 0 ? transferred : result;
-    transferred += result;
-    if ((uint32_t)result < vectors[i].length) break;
+    uint32_t position = (uint32_t)(offset + transferred);
+    uint32_t result;
+    if (operation == SYS_PREADV) {
+      result = vfs_read(file->node, position, vectors[i].length,
+                        (uint8_t *)vectors[i].base);
+    } else {
+      result = vfs_write(file->node, position, vectors[i].length,
+                         (const uint8_t *)vectors[i].base);
+    }
+    transferred += (int32_t)result;
+    if (result < vectors[i].length) break;
   }
   return transferred;
 }
@@ -458,8 +636,133 @@ static int32_t read_stdin(uint8_t *buffer, uint32_t count) {
   return (int32_t)bytes;
 }
 
+
+/*
+ * Validate the complete pointer graph for a syscall before the dispatcher
+ * dereferences any application-controlled address. This kernel is currently
+ * single-CPU and does not schedule another address space during a syscall.
+ */
+static int syscall_user_string_valid(uintptr_t address) {
+  if (address == 0) return 1; /* Preserve each syscall's existing null policy. */
+  char temporary[SYSCALL_PATH_LENGTH];
+  return paging_copy_user_string(temporary, address, sizeof(temporary)) == 0;
+}
+
+static int syscall_user_range(uintptr_t address, uint32_t length, int write) {
+  return paging_user_range_valid(address, length, write);
+}
+
+static int syscall_validate_iovecs(uintptr_t address, uint32_t count,
+                                   int buffer_write) {
+  if (count > SYSCALL_IOV_MAX) return 1; /* Let the syscall return -EINVAL. */
+  if (!syscall_user_range(address, count * sizeof(syscall_iovec_t), 0))
+    return 0;
+  const syscall_iovec_t *vectors = (const syscall_iovec_t *)address;
+  for (uint32_t i = 0; i < count; i++) {
+    if (!syscall_user_range((uintptr_t)vectors[i].base, vectors[i].length,
+                            buffer_write)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int syscall_validate_user_args(uint32_t number, uint32_t a1,
+                                      uint32_t a2, uint32_t a3) {
+  if (!paging_user_access_enabled()) return 1;
+
+  switch (number) {
+  case SYS_OPEN:
+    return syscall_user_string_valid(a1);
+  case SYS_OPENAT:
+    return syscall_user_string_valid(a2) &&
+           syscall_user_range(a3, sizeof(syscall_openat_request_t), 0);
+  case SYS_READ:
+    return syscall_user_range(a2, a3, 1);
+  case SYS_WRITE:
+    return syscall_user_range(a2, a3, 0);
+  case SYS_PREAD:
+  case SYS_PWRITE: {
+    if (!syscall_user_range(a3, sizeof(syscall_positional_io_t), 0))
+      return 0;
+    const syscall_positional_io_t *request =
+        (const syscall_positional_io_t *)a3;
+    return syscall_user_range(a2, request->count, number == SYS_PREAD);
+  }
+  case SYS_READDIR:
+    return syscall_user_range(a3, sizeof(vfs_dirent_t), 1);
+  case SYS_FSTAT:
+    return syscall_user_range(a2, sizeof(struct stat), 1);
+  case SYS_STAT:
+    return syscall_user_string_valid(a1) &&
+           syscall_user_range(a2, sizeof(struct stat), 1);
+  case SYS_UNLINKAT:
+  case SYS_MKDIRAT:
+    return syscall_user_string_valid(a2);
+  case SYS_RENAMEAT: {
+    if (!syscall_user_string_valid(a2) ||
+        !syscall_user_range(a3, sizeof(syscall_renameat_request_t), 0))
+      return 0;
+    const syscall_renameat_request_t *request =
+        (const syscall_renameat_request_t *)a3;
+    return syscall_user_string_valid((uintptr_t)request->newpath);
+  }
+  case SYS_FSTATAT: {
+    if (!syscall_user_string_valid(a2) ||
+        !syscall_user_range(a3, sizeof(syscall_fstatat_request_t), 0))
+      return 0;
+    const syscall_fstatat_request_t *request =
+        (const syscall_fstatat_request_t *)a3;
+    return syscall_user_range((uintptr_t)request->status, sizeof(struct stat),
+                              1);
+  }
+  case SYS_FACCESSAT:
+  case SYS_FCHMODAT:
+    return syscall_user_string_valid(a2) &&
+           syscall_user_range(a3, sizeof(syscall_at_mode_flags_t), 0);
+  case SYS_READV:
+    return syscall_validate_iovecs(a2, a3, 1);
+  case SYS_WRITEV:
+    return syscall_validate_iovecs(a2, a3, 0);
+  case SYS_PREADV:
+  case SYS_PWRITEV: {
+    if (!syscall_user_range(a3,
+                            sizeof(syscall_positional_iovec_request_t), 0))
+      return 0;
+    const syscall_positional_iovec_request_t *request =
+        (const syscall_positional_iovec_request_t *)a3;
+    return syscall_validate_iovecs(a2, request->vector_count,
+                                   number == SYS_PREADV);
+  }
+  case SYS_MKDIR:
+  case SYS_RMDIR:
+  case SYS_UNLINK:
+  case SYS_ACCESS:
+  case SYS_CHMOD:
+  case SYS_CHDIR:
+    return syscall_user_string_valid(a1);
+  case SYS_RENAME:
+    return syscall_user_string_valid(a1) && syscall_user_string_valid(a2);
+  case SYS_GETCWD:
+    return syscall_user_range(a1, a2, 1);
+  case SYS_CLOCK_GETTIME:
+    return syscall_user_range(a2, sizeof(syscall_timespec_t), 1);
+  case SYS_NANOSLEEP:
+    return syscall_user_range(a1, sizeof(syscall_timespec_t), 0) &&
+           (a2 == 0 ||
+            syscall_user_range(a2, sizeof(syscall_timespec_t), 1));
+  case SYS_GETTIMEOFDAY:
+    return syscall_user_range(a1, sizeof(syscall_timeval_t), 1);
+  default:
+    return 1;
+  }
+}
+
 int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
                          uint32_t arg3) {
+  if (!syscall_validate_user_args(number, arg1, arg2, arg3)) {
+    return -EFAULT;
+  }
   if (number == SYS_SBRK) {
     void *result = ksbrk((int32_t)arg1);
     return result == (void *)-1 ? -ENOMEM : (int32_t)result;
@@ -469,6 +772,9 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
   }
   if (number == SYS_EXIT) {
     return (int32_t)arg1;
+  }
+  if (number == SYS_GETPID) {
+    return (int32_t)process_current_pid();
   }
   if (number == SYS_OPEN) {
     return open_file((const char *)arg1, arg2, arg3);
@@ -635,7 +941,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!path[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
+    if (syscall_resolve_path(path, resolved_path, sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
     vfs_node_t *node = vfs_lookup(fs_root, resolved_path);
@@ -781,7 +1087,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -800,7 +1106,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -822,7 +1128,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -847,7 +1153,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -876,8 +1182,8 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0] || !arg2 || !((const char *)arg2)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, old_path, sizeof(old_path)) != 0 ||
-        shell_resolve_path((const char *)arg2, new_path, sizeof(new_path)) != 0) {
+    if (syscall_resolve_path((const char *)arg1, old_path, sizeof(old_path)) != 0 ||
+        syscall_resolve_path((const char *)arg2, new_path, sizeof(new_path)) != 0) {
       return -ENAMETOOLONG;
     }
     if (!vfs_lookup(fs_root, old_path)) {
@@ -894,7 +1200,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -918,7 +1224,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!arg1 || !((const char *)arg1)[0]) {
       return -ENOENT;
     }
-    if (shell_resolve_path((const char *)arg1, resolved_path,
+    if (syscall_resolve_path((const char *)arg1, resolved_path,
                           sizeof(resolved_path)) != 0) {
       return -ENAMETOOLONG;
     }
@@ -929,7 +1235,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!(directory->mode & S_IXUSR)) {
       return -EACCES;
     }
-    if (shell_set_current_directory(resolved_path) != 0) {
+    if (syscall_set_current_directory(resolved_path) != 0) {
       return -ENAMETOOLONG;
     }
     return 0;
@@ -946,7 +1252,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!(file->node->mode & S_IXUSR)) {
       return -EACCES;
     }
-    if (shell_set_current_directory(file->path) != 0) {
+    if (syscall_set_current_directory(file->path) != 0) {
       return -ENAMETOOLONG;
     }
     return 0;
@@ -957,7 +1263,7 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
     if (!buffer || size == 0) {
       return -EINVAL;
     }
-    if (shell_get_current_directory(buffer, size) != 0) {
+    if (syscall_get_current_directory(buffer, size) != 0) {
       return -ERANGE;
     }
     return 0;
@@ -1001,8 +1307,21 @@ int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
   }
   if (number == SYS_FCNTL) {
     int fd = (int)arg1;
-    if (fd < 3 || fd >= SYSCALL_FD_COUNT || !descriptors[fd].used) {
+    if (fd < 0 || fd >= SYSCALL_FD_COUNT ||
+        (fd >= 3 && !descriptors[fd].used)) {
       return -EBADF;
+    }
+    if (fd < 3) {
+      if (arg2 == F_GETFD) return standard_descriptor_flags[fd];
+      if (arg2 == F_SETFD) {
+        if (arg3 & ~FD_CLOEXEC) return -EINVAL;
+        standard_descriptor_flags[fd] = (uint8_t)arg3;
+        return 0;
+      }
+      if (arg2 == F_GETFL) {
+        return fd == 0 ? O_RDONLY : O_WRONLY;
+      }
+      return -EINVAL;
     }
     syscall_fd_t *descriptor = &descriptors[fd];
     syscall_open_file_t *file = descriptor->file;

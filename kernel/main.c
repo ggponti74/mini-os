@@ -2,10 +2,12 @@
 #include "fs/initrd.h"
 #include "fs/vfs.h"
 #include "idt.h"
+#include "gdt.h"
 
 #include "keyboard.h"
 #include "memory.h"
 #include "memory_layout.h"
+#include "paging.h"
 #include "hal/network/network.h"
 #include "hal/timer.h"
 #include "pic.h"
@@ -34,6 +36,9 @@ void kernel_main(void) {
   outb(0xE9, 'K');
 
   display_init();
+
+  kprint_color("Initializing GDT and TSS...\n", COLOR_DEFAULT);
+  gdt_init();
 
   clear_screen();
   kprint_color("Initializing screen...\n", COLOR_DEFAULT);
@@ -68,7 +73,17 @@ void kernel_main(void) {
   pmm_reserve_range(KERNEL_STACK_BASE,
                     KERNEL_STACK_TOP - KERNEL_STACK_BASE);
   pmm_reserve_range(INITRD_FILE_STORAGE_BASE, INITRD_MAX_FILE_SIZE);
-  pmm_reserve_range(USER_APP_LOAD_BASE, USER_APP_MAX_SIZE);
+  /* The private 4-8 MiB user page table shadows this physical range. */
+  pmm_reserve_range(USER_APP_LOAD_BASE,
+                    USER_APP_STACK_TOP - USER_APP_LOAD_BASE);
+
+  kprint_color("Initializing paging...\n", COLOR_DEFAULT);
+  if (paging_init(MINI_OS_RAM_SIZE) != 0) {
+    kprint_color("Paging initialization failed; halting.\n", COLOR_DEFAULT);
+    for (;;) {
+      __asm__ volatile("cli; hlt");
+    }
+  }
 
   kprint_color("Initializing network support...\n", COLOR_DEFAULT);
   hal_network_init();

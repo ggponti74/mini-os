@@ -52,6 +52,7 @@
 #define SYS_WRITEV 45
 #define SYS_PREADV 46
 #define SYS_PWRITEV 47
+#define SYS_GETPID 48
 
 #define AT_REMOVEDIR 0x200
 
@@ -75,5 +76,6 @@
 int32_t syscall_dispatch(uint32_t number, uint32_t arg1, uint32_t arg2,
                          uint32_t arg3);
 void syscall_reset_app_heap(void);
+void syscall_process_cleanup(uint32_t process_slot);
 
 #endif

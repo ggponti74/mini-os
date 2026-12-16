@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$ToolchainPath = (Join-Path "D:\" "Windows\i686-elf-15.2.0"),
-    [ValidateSet("kernel", "image", "iso", "newlib-smoke")]
+    [ValidateSet("kernel", "image", "iso", "newlib-smoke", "busybox")]
     [string]$Target = "kernel"
 )
 
@@ -31,24 +31,38 @@ if (-not $nasmCommand) {
 $compilerBin = Split-Path -Parent $compiler.FullName
 $nasmBin = Split-Path -Parent $nasmCommand.Source
 $env:PATH = "$compilerBin;$nasmBin;$env:PATH"
-$makeArguments = @(
-    "CC=i686-elf-gcc",
-    "OBJCOPY=i686-elf-objcopy",
-    "NEWLIB_CC=i686-elf-gcc",
-    "NEWLIB_OBJCOPY=i686-elf-objcopy",
-    "NASM=nasm",
-    "WIN_CFLAGS=",
-    "WIN_LDFLAGS=",
-    "WINDOWS_CROSS_BUILD=1"
-)
-if ($Target -eq "newlib-smoke") {
-    $makeArguments += @("-C", "userland", "newlib-smoke")
-} else {
-    $makeArguments += $Target
-}
 
 Push-Location $repositoryRoot
 try {
+    if ($Target -eq "busybox") {
+        & powershell.exe -ExecutionPolicy Bypass -File "userland\ports\busybox\build.ps1" -RepositoryRoot $repositoryRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw "BusyBox build failed with exit code $LASTEXITCODE."
+        }
+        & powershell.exe -ExecutionPolicy Bypass -File "build_initrd.ps1"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to refresh initrd.tar with BusyBox."
+        }
+        Write-Host "BusyBox added to initrd.tar. Build the ISO with make iso."
+        return
+    }
+
+    $makeArguments = @(
+        "CC=i686-elf-gcc",
+        "OBJCOPY=i686-elf-objcopy",
+        "NEWLIB_CC=i686-elf-gcc",
+        "NEWLIB_OBJCOPY=i686-elf-objcopy",
+        "NASM=nasm",
+        "WIN_CFLAGS=",
+        "WIN_LDFLAGS=",
+        "WINDOWS_CROSS_BUILD=1"
+    )
+    if ($Target -eq "newlib-smoke") {
+        $makeArguments += @("-C", "userland", "newlib-smoke")
+    } else {
+        $makeArguments += $Target
+    }
+
     & $makeCommand.Source @makeArguments
     if ($LASTEXITCODE -ne 0) {
         throw "$Target build failed with exit code $LASTEXITCODE."

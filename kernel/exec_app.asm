@@ -2,9 +2,8 @@
 global exec_app_call
 global exec_app_exit
 
-; int exec_app_call(int (*entry)(int, char **), int argc, char **argv)
-; Save the kernel caller's callee-saved registers and stack so SYS_EXIT can
-; abandon the application stack and return directly to exec_flat_binary().
+; Enter the application through an iret privilege transition. The C caller's
+; stack and callee-saved registers remain suspended for the exit path.
 exec_app_call:
     push ebp
     mov ebp, esp
@@ -13,41 +12,51 @@ exec_app_call:
     push edi
 
     mov [app_exit_stack], esp
+    pushfd
+    pop eax
+    mov [app_exit_eflags], eax
+    cli
 
-    mov eax, [ebp + 8]
-    mov edx, [ebp + 12]
-    mov ecx, [ebp + 16]
+    mov eax, [ebp + 8]       ; entry point
+    mov ebx, [ebp + 20]      ; initial user ESP
 
-    ; Match the i386 ABI's 16-byte stack alignment at the application call.
-    and esp, 0xfffffff0
-    sub esp, 8
-    push ecx
-    push edx
-    call eax
+    ; Construct the privilege-return frame: SS, ESP, EFLAGS, CS, EIP.
+    push dword 0x23
+    push ebx
+    push dword 0x202
+    push dword 0x1B
+    push eax
 
-    mov dword [app_exit_stack], 0
-    lea esp, [ebp - 12]
-    pop edi
-    pop esi
-    pop ebx
-    pop ebp
-    ret
+    ; User data selectors must be loaded before iret.
+    mov ax, 0x23
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    iretd
 
-; int exec_app_exit(int status)
-; With no running application, return the status normally. Otherwise restore
-; exec_app_call's saved stack and return from that function with the exit code.
+; Called from a ring-0 handler on the dedicated TSS stack. Restore the
+; suspended kernel caller and its original interrupt-enable state.
 exec_app_exit:
-    mov eax, [esp + 4]
+    mov ecx, [esp + 4]
     mov edx, [app_exit_stack]
     test edx, edx
     jz .return_status
 
     mov dword [app_exit_stack], 0
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
     mov esp, edx
     pop edi
     pop esi
     pop ebx
     pop ebp
+    mov eax, ecx
+    push dword [app_exit_eflags]
+    popfd
     ret
 
 .return_status:
@@ -55,6 +64,7 @@ exec_app_exit:
 
 section .bss
 align 4
-app_exit_stack: resd 1
+app_exit_stack:  resd 1
+app_exit_eflags: resd 1
 
 section .note.GNU-stack noalloc noexec nowrite progbits
