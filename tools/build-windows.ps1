@@ -28,7 +28,7 @@ $env:PATH = "$compilerBin;$env:PATH"
 if ($Target -eq "newlib") {
     Push-Location $repositoryRoot
     try {
-        & powershell.exe -ExecutionPolicy Bypass -File "tools\\build-windows-newlib.ps1" -ToolchainPath $ToolchainPath
+        & powershell.exe -ExecutionPolicy Bypass -File "tools\build-windows-newlib.ps1" -ToolchainPath $ToolchainPath
         if ($LASTEXITCODE -ne 0) {
             throw "Newlib installation failed with exit code $LASTEXITCODE."
         }
@@ -51,10 +51,10 @@ $env:PATH = "$compilerBin;$nasmBin;$env:PATH"
 Push-Location $repositoryRoot
 try {
     if ($Target -eq "busybox") {
-        $newlibHeaders = Join-Path $ToolchainPath "i686-elf\\include\\time.h"
-        $newlibLibrary = Join-Path $ToolchainPath "i686-elf\\lib\\libc.a"
+        $newlibHeaders = Join-Path $ToolchainPath "i686-elf\include\time.h"
+        $newlibLibrary = Join-Path $ToolchainPath "i686-elf\lib\libc.a"
         if (-not (Test-Path $newlibHeaders) -or -not (Test-Path $newlibLibrary)) {
-            throw "Newlib is not installed in $ToolchainPath. Run tools\\build-windows.ps1 -Target newlib first."
+            throw "Newlib is not installed in $ToolchainPath. Run tools\build-windows.ps1 -Target newlib first."
         }
         & powershell.exe -ExecutionPolicy Bypass -File "userland\ports\busybox\build.ps1" -RepositoryRoot $repositoryRoot
         if ($LASTEXITCODE -ne 0) {
