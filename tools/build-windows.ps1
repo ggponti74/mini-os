@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$ToolchainPath = (Join-Path "D:\" "Windows\i686-elf-15.2.0"),
-    [ValidateSet("kernel", "image", "iso", "newlib-smoke", "busybox")]
+    [ValidateSet("kernel", "image", "iso", "newlib", "newlib-smoke", "busybox")]
     [string]$Target = "kernel"
 )
 
@@ -34,7 +34,20 @@ $env:PATH = "$compilerBin;$nasmBin;$env:PATH"
 
 Push-Location $repositoryRoot
 try {
+    if ($Target -eq "newlib") {
+        & powershell.exe -ExecutionPolicy Bypass -File "tools\\build-windows-newlib.ps1" -ToolchainPath $ToolchainPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "Newlib installation failed with exit code $LASTEXITCODE."
+        }
+        return
+    }
+
     if ($Target -eq "busybox") {
+        $newlibHeaders = Join-Path $ToolchainPath "i686-elf\\include\\time.h"
+        $newlibLibrary = Join-Path $ToolchainPath "i686-elf\\lib\\libc.a"
+        if (-not (Test-Path $newlibHeaders) -or -not (Test-Path $newlibLibrary)) {
+            throw "Newlib is not installed in $ToolchainPath. Run tools\\build-windows.ps1 -Target newlib first."
+        }
         & powershell.exe -ExecutionPolicy Bypass -File "userland\ports\busybox\build.ps1" -RepositoryRoot $repositoryRoot
         if ($LASTEXITCODE -ne 0) {
             throw "BusyBox build failed with exit code $LASTEXITCODE."
