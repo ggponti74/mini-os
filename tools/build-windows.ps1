@@ -22,26 +22,34 @@ if (-not $makeCommand) {
     throw "GNU Make is required. Add make.exe or mingw32-make.exe to PATH."
 }
 
+$compilerBin = Split-Path -Parent $compiler.FullName
+$env:PATH = "$compilerBin;$env:PATH"
+
+if ($Target -eq "newlib") {
+    Push-Location $repositoryRoot
+    try {
+        & powershell.exe -ExecutionPolicy Bypass -File "tools\\build-windows-newlib.ps1" -ToolchainPath $ToolchainPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "Newlib installation failed with exit code $LASTEXITCODE."
+        }
+    }
+    finally {
+        Pop-Location
+    }
+    return
+}
+
 $nasmCommand = Get-Command nasm.exe -CommandType Application -ErrorAction SilentlyContinue |
     Select-Object -First 1
 if (-not $nasmCommand) {
     throw "NASM is required. Add nasm.exe to PATH."
 }
 
-$compilerBin = Split-Path -Parent $compiler.FullName
 $nasmBin = Split-Path -Parent $nasmCommand.Source
 $env:PATH = "$compilerBin;$nasmBin;$env:PATH"
 
 Push-Location $repositoryRoot
 try {
-    if ($Target -eq "newlib") {
-        & powershell.exe -ExecutionPolicy Bypass -File "tools\\build-windows-newlib.ps1" -ToolchainPath $ToolchainPath
-        if ($LASTEXITCODE -ne 0) {
-            throw "Newlib installation failed with exit code $LASTEXITCODE."
-        }
-        return
-    }
-
     if ($Target -eq "busybox") {
         $newlibHeaders = Join-Path $ToolchainPath "i686-elf\\include\\time.h"
         $newlibLibrary = Join-Path $ToolchainPath "i686-elf\\lib\\libc.a"
