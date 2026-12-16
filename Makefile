@@ -164,11 +164,13 @@ $(BUILD)/%.c.o: kernel/%.c | $(BUILD)
 	@$(call MKDIR,$(dir $@))
 	$(CC) $(CFLAGS) $< -o $@
 
+# Validate object uniqueness using make's parser, not a POSIX shell recipe.
+# Windows uses cmd.exe as SHELL, so [ ... ] is not portable here.
+ifneq ($(words $(ALL_OBJS)),$(words $(sort $(ALL_OBJS))))
+$(error Error: duplicate kernel object paths in ALL_OBJS)
+endif
+
 check-kernel-objects:
-	@if [ "$(words $(ALL_OBJS))" -ne "$(words $(sort $(ALL_OBJS)))" ]; then \
-		echo "Error: duplicate kernel object paths in ALL_OBJS" >&2; \
-		exit 1; \
-	fi
 
 # Explicitly place KERNEL_ENTRY_OBJ FIRST in the linker command line
 kernel: check-kernel-objects $(KERNEL_ENTRY_OBJ) $(ALL_OBJS) | $(BUILD)
