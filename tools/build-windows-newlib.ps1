@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$ToolchainPath = (Join-Path "D:\\" "Windows\\i686-elf-15.2.0"),
+    [string]$ToolchainPath = (Join-Path "D:\" "Windows\i686-elf-15.2.0"),
     [int]$Jobs = 2
 )
 
@@ -9,15 +9,14 @@ $version = "4.4.0.20231231"
 $archive = "newlib-$version.tar.gz"
 $sha256 = "0c166a39e1bf0951dfafcd68949fe0e4b6d3658081d6282f39aeefc6310f2f13"
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$buildRoot = Join-Path $repositoryRoot "build\\newlib"
+$buildRoot = Join-Path $repositoryRoot "build\newlib"
 $sourceRoot = Join-Path $buildRoot "newlib-$version"
 $archivePath = Join-Path $buildRoot $archive
 $bash = Get-Command bash.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $cygpath = Get-Command cygpath.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-$make = Get-Command make.exe, mingw32-make.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $compiler = Get-ChildItem -LiteralPath $ToolchainPath -Filter i686-elf-gcc.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 
-if (-not $bash -or -not $cygpath -or -not $make) {
+if (-not $bash -or -not $cygpath) {
     throw "A MinGW64/Git Bash environment with bash.exe, cygpath.exe, and GNU Make on PATH is required."
 }
 if (-not $compiler) {
@@ -58,8 +57,8 @@ finally {
     Remove-Item Env:MINIOS_NEWLIB_JOBS -ErrorAction SilentlyContinue
 }
 
-$headers = Join-Path $ToolchainPath "i686-elf\\include\\time.h"
-$library = Join-Path $ToolchainPath "i686-elf\\lib\\libc.a"
+$headers = Join-Path $ToolchainPath "i686-elf\include\time.h"
+$library = Join-Path $ToolchainPath "i686-elf\lib\libc.a"
 if (-not (Test-Path $headers) -or -not (Test-Path $library)) {
     throw "Newlib installation completed without the expected time.h and libc.a."
 }
