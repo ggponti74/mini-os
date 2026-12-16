@@ -2,10 +2,33 @@
 
 Test with <https://nadchif.github.io/in-browser-virtual-machine/>
 
+### Windows portable GCC/Newlib setup
+
+The portable Windows i686-elf GCC bundle is built without target C library
+headers. Install Newlib separately using the existing compiler and a MinGW64
+environment with Bash, `cygpath`, GNU Make, and the usual build utilities on
+PATH:
+
+```powershell
+tools\\build-windows.ps1 -Target newlib
+tools\\build-windows.ps1 -Target busybox
+```
+
+Newlib 4.4.0.20231231 is checksum-verified and installed alongside the
+portable toolchain. GCC and binutils are not rebuilt. The BusyBox target checks
+for the Newlib headers and library before starting its build.
+
 ### Newlib smoke test
 
-Build the optional i686-elf GCC/Newlib toolchain, then build the sample and
-refresh the initrd:
+On a Windows MinGW64 environment, install Newlib as above, then build the
+sample:
+
+```powershell
+tools\\build-windows.ps1 -Target newlib-smoke
+```
+
+On a POSIX build host, the optional i686-elf GCC/Newlib toolchain can still be
+built with:
 
 ```sh
 bash tools/build_i686_elf_newlib.sh
