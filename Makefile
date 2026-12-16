@@ -71,7 +71,7 @@ CC := gcc
 OBJCOPY := objcopy
 CFLAGS := -m32 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -fno-pie -fno-pic -fno-stack-protector -c -O2 -Ikernel $(WIN_CFLAGS)
 
-.PHONY: all clean run run-iso iso boot kernel libsys image test newlib-smoke check-kernel-objects
+.PHONY: all clean run run-iso iso boot kernel libsys image test newlib-smoke busybox check-kernel-objects
 .DEFAULT_GOAL := all
 
 ifeq ($(OS),Windows_NT)
@@ -121,7 +121,7 @@ $(BUILD)/edit: userland/Makefile userland/libsys/apps/editor.c \
                  userland/flat.ld | $(BUILD)
 	$(MAKE) -C userland edit
 
-INITRD_OPTIONAL_APPS := $(wildcard $(BUILD)/newlib-smoke)
+INITRD_OPTIONAL_APPS := $(wildcard $(BUILD)/newlib-smoke $(BUILD)/busybox)
 
 initrd.tar: $(BUILD)/edit $(BUILD)/ring3-smoke $(BUILD)/demo $(INITRD_OPTIONAL_APPS) $(INITRD_SOURCE) music.cfg
 	$(INITRD_COMMAND)
@@ -129,12 +129,17 @@ initrd.tar: $(BUILD)/edit $(BUILD)/ring3-smoke $(BUILD)/demo $(INITRD_OPTIONAL_A
 ifeq ($(OS),Windows_NT)
 newlib-smoke:
 	powershell -ExecutionPolicy Bypass -File tools/build-windows.ps1 -Target newlib-smoke
+busybox:
+	powershell -ExecutionPolicy Bypass -File tools/build-windows.ps1 -Target busybox
 else
 newlib-smoke:
 	$(MAKE) -C userland newlib-smoke
 	$(MAKE) -B initrd.tar
+busybox:
+	bash userland/ports/busybox/build.sh
+	$(MAKE) -B initrd.tar
 endif
-	
+
 # GCC GNU assembly (.S)
 $(BUILD)/%.S.o: kernel/%.S | $(BUILD)
 	@$(call MKDIR,$(dir $@))
@@ -191,7 +196,7 @@ endif
 image: boot kernel | $(DIST)
 	$(call CONCAT,$(BOOT_BIN),$(KERNEL_BIN),$(IMAGE))
 	$(call PAD_IMAGE,$(IMAGE))
-	
+
 ifeq ($(OS),Windows_NT)
 ifeq ($(WINDOWS_CROSS_BUILD),1)
 iso: image | $(DIST)
@@ -214,7 +219,7 @@ run: image
 # Run ISO image in CD-ROM mode
 run-iso: iso
 	$(QEMU) $(QEMU_ISO_FLAGS) $(QEMU_NET_FLAGS) $(QEMU_AUDIO_FLAGS) $(QEMU_DEBUG_FLAGS)
-	
+
 clean:
 	$(call RM,$(BUILD))
 	$(call RM,$(DIST))
